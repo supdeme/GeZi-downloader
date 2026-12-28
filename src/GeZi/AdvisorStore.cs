@@ -1,15 +1,4 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Collections.Generic;
@@ -20,22 +9,7 @@ using GeZi.Core.Support;
 
 namespace GeZi
 {
-    /// <summary>
-    /// 「风控参谋」的本地样本存储（<c>GeZi.advisor.json</c>）。
-    ///
-    /// <para>
-    /// 与 <see cref="HistoryStore"/>（state.json）**分开存**：
-    /// state.json 里是用户的历史/未完成任务（敏感，含可换链的 Token），
-    /// advisor.json 里只有「网盘 + 线程数 + 速度 + 是否停滞」这种**完全非敏感**的
-    /// 观测数字，不混在一起是为了：① 不污染敏感文件的加密/迁移逻辑；
-    /// ② 参谋数据坏了（读不动）直接清空重来，绝不牵连用户任务记录。
-    /// </para>
-    ///
-    /// <para>
-    /// 每条记录都带 <c>TimeTicks</c>，参谋时按保质期（<see cref="AdvisorEngine.MaxDays"/>）
-    /// 丢弃过期的 —— 存的时候不删，删的职责全在纯函数侧，避免写盘时还要算日期。
-    /// </para>
-    /// </summary>
+    /// <summary>「风控参谋」的本地样本存储（GeZi.advisor.json）。</summary>
     internal static class AdvisorStore
     {
         /// <summary>最多保留多少条样本，超出丢最旧的（一次任务一条，200 条足够覆盖很久）。</summary>
@@ -115,13 +89,7 @@ namespace GeZi
             }
         }
 
-        /// <summary>
-        /// 保存样本。返回 false = 没写成功（只读目录/磁盘满/权限）。
-        /// <para>
-        /// 🚨 2026-12-04（T27）：原来失败是**完全静默**的 —— 界面上显示「已采纳」，重启后样本没了，参谋建议又回到初始值。
-        /// 现在失败写 LogStore，返回值交给调用方，不再假装成功。
-        /// </para>
-        /// </summary>
+        /// <summary>保存样本。返回 false = 没写成功（只读目录/磁盘满/权限）。</summary>
         private static bool Save(State s)
         {
             Exception err;

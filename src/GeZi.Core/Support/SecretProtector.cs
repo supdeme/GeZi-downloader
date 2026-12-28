@@ -1,18 +1,4 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-//
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-//
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Collections.Generic;
@@ -24,23 +10,10 @@ using System.Text;
 
 namespace GeZi.Core.Support
 {
-    /// <summary>
-    /// 用 Windows DPAPI 加密/解密本地敏感字符串（Cookie 登录态等）。
-    ///
-    /// 设计要点：
-    /// - 作用域 CurrentUser：密文只能被同一台机器的同一个 Windows 用户解开，
-    ///   换个用户或把配置文件拷到别的机器都无法读取（这正是我们要的）。
-    /// - 额外熵来自独立的 <c>%LOCALAPPDATA%\GeZi\secret.key</c>（32 字节随机数，
-    ///   文件 ACL 收紧到当前用户），“密钥”与“状态文件”分离；无法创建时回退到
-    ///   内置熵，保证老密文仍能解开。
-    /// - 密文以 "enc:v1:" 前缀标记，用于识别与平滑迁移：
-    ///   读到没有前缀的字符串 → 视为旧版明文，直接返回原文，下次保存时自动加密。
-    /// - 加密失败必须 fail-closed：宁可这次不保存，也不能把明文 Cookie 写进配置。
-    ///   解密失败返回空串，让调用方按“未登录”处理。
-    /// </summary>
+    /// <summary>用 Windows DPAPI 加密/解密本地敏感字符串（Cookie 登录态等）。</summary>
     public static class SecretProtector
     {
-        /// <summary>DPAPI 不可用/加密失败。调用方应拒绝保存并提示用户，而不是落明文。</summary>
+        /// <summary>DPAPI 不可用/加密失败。</summary>
         public sealed class SecretProtectionException : Exception
         {
             public SecretProtectionException(string message, Exception inner)
@@ -82,7 +55,7 @@ namespace GeZi.Core.Support
         public static bool IsProtected(string value)
             => !string.IsNullOrEmpty(value) && value.StartsWith(Prefix, StringComparison.Ordinal);
 
-        /// <summary>字段级加密：空值原样返回；已是密文原样返回；失败时抛 <see cref="SecretProtectionException"/>。</summary>
+        /// <summary>字段级加密：空值原样返回；已是密文原样返回；失败时抛 。</summary>
         public static string ProtectField(string plain)
         {
             if (string.IsNullOrEmpty(plain)) return plain;
@@ -113,22 +86,7 @@ namespace GeZi.Core.Support
             return plain;
         }
 
-        /// <summary>
-        /// 字段级加解密的记忆化缓存（2026-12-04）。
-        /// <para>
-        /// 🚨 为什么需要：<c>GeZi.state.json</c> 是「Load 整份 → 改一块 → Save 整份」的模型，
-        /// 每次保存都要对 N 个未完成任务的 4 个敏感字段各做一次 DPAPI 往返
-        /// （2000 个任务 = 8000 次加密 + 8000 次解密）。单次 CryptProtectData 是几十微秒，
-        /// 一次保存就是几百毫秒，而且全压在 UI 线程上 ——
-        /// 「取完一批直链就卡死」里，签名去重只能减少调用**次数**，减不掉单次成本。
-        /// </para>
-        /// <para>
-        /// 同一明文的密文可以复用（DPAPI blob 只要求「当前用户能解开」），
-        /// 同一密文的明文更是确定的，所以两个方向都能缓存。上限 4096 条，满了整体清空 ——
-        /// 缓存只负责加速，清空的代价只是下一次保存慢回去。内存里本来就有明文
-        /// （任务对象的字段），这里不引入新的暴露面。
-        /// </para>
-        /// </summary>
+        /// <summary>字段级加解密的记忆化缓存（2026-12-04）。</summary>
         private const int MaxMemoEntries = 4096;
 
         private static readonly object MemoLock = new object();
@@ -179,10 +137,7 @@ namespace GeZi.Core.Support
             }
         }
 
-        /// <summary>
-        /// 诊断出口：Core 层没有日志设施，这里只留一个回调，由 <c>App</c> 启动时接到 GeZi.log。
-        /// <para>用它报的是「用户必须知道」的事（例如密钥文件读不出来），不是过程细节。</para>
-        /// </summary>
+        /// <summary>诊断出口：Core 层没有日志设施，这里只留一个回调，由 App 启动时接到 GeZi.log。</summary>
         public static Action<string> DiagSink { get; set; }
 
         private static byte[] LoadOrCreateEntropy()
@@ -190,11 +145,6 @@ namespace GeZi.Core.Support
             string path = EntropyFilePath;
 
             // 🚨 2026-12-05（审计发现的静默数据损坏）：原来这里「读失败 → 直接生成新密钥覆盖」——
-            // 文件被 AV 锁住、ACL 变了、被截断成 <32 字节，都会走到那条路。
-            // 覆盖之后所有既有密文都用新熵解不开（回退内置熵也解不开，因为它们是旧随机密钥加密的），
-            // 表现是「所有账号一夜之间全部掉线」，而日志里零线索。
-            // 现在：文件**存在**就绝不覆盖 —— 读不出来就退回内置熵（老密文还能试一次，
-            // 密钥文件也留着人工恢复的机会）；只有首次运行（文件不存在）才生成。
             bool exists;
             try { exists = File.Exists(path); }
             catch { exists = true; }   // 查不到就当它存在，宁可退回内置熵也不覆盖
@@ -238,7 +188,7 @@ namespace GeZi.Core.Support
             }
         }
 
-        /// <summary>把密钥文件 ACL 收紧到当前用户（断开继承）。失败不影响功能。</summary>
+        /// <summary>把密钥文件 ACL 收紧到当前用户（断开继承）。</summary>
         private static void HardenAcl(string path)
         {
             try
@@ -260,9 +210,7 @@ namespace GeZi.Core.Support
             }
         }
 
-        /// <summary>
-        /// 加密明文。已是密文则原样返回；空字符串返回空字符串。
-        /// </summary>
+        /// <summary>加密明文。已是密文则原样返回；空字符串返回空字符串。</summary>
         public static string Protect(string plain)
         {
             if (string.IsNullOrEmpty(plain))
@@ -284,10 +232,7 @@ namespace GeZi.Core.Support
             }
         }
 
-        /// <summary>
-        /// 解密。无前缀视为旧版明文直接原样返回；解不开（换了机器/换了用户/数据损坏）
-        /// 则返回空串 —— 让调用方按“未登录”处理，而不是拿到一堆乱码去请求接口。
-        /// </summary>
+        /// <summary>解密。无前缀视为旧版明文直接原样返回；解不开（换了机器/换了用户/数据损坏） 则返回空串 —— 让调用方按“未登录”处理，而不是拿到一堆乱码去请求接口。</summary>
         public static string Unprotect(string stored)
         {
             if (string.IsNullOrEmpty(stored))

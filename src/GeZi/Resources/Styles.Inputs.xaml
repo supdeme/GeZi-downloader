@@ -1,4 +1,4 @@
-<!--
+﻿<!--
     输入框 / 下拉 / 复选
     ============================================================
     本文件是原 Styles.xaml（1930 行）按职责拆出的资源字典之一（2026-10-24 代码规范化）。
@@ -60,7 +60,7 @@
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="10">
+                            CornerRadius="8">
                         <!-- VerticalAlignment 跟随 VerticalContentAlignment：
                              单行(Center) 垂直居中；多行(Top) 贴顶，内容超高时才出滚动条。
                              写死 Center 的话多行框只有两行内容时会飘到中间。 -->
@@ -122,7 +122,7 @@
                     <Border Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="10">
+                            CornerRadius="8">
                         <ScrollViewer x:Name="PART_ContentHost"
                                       Focusable="False"
                                       HorizontalScrollBarVisibility="{TemplateBinding HorizontalScrollBarVisibility}"
@@ -196,13 +196,13 @@
                     <Grid>
                         <!-- 聚焦环：2px 主色，压在 1px 边框外侧（2026-12-05 现代化）。
                              只在键盘/点击聚焦时出现，鼠标移开就消失，不做常驻描边。 -->
-                        <Border x:Name="Ring" CornerRadius="11" BorderThickness="2"
+                        <Border x:Name="Ring" CornerRadius="10" BorderThickness="2"
                                 BorderBrush="Transparent" IsHitTestVisible="False"/>
                         <Border x:Name="Bd"
                                 Background="{TemplateBinding Background}"
                                 BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="1"
-                                CornerRadius="9">
+                                CornerRadius="8">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
@@ -257,13 +257,13 @@
                         </Trigger>
                         <Trigger Property="IsDropDownOpen" Value="True">
                             <Setter TargetName="Bd" Property="BorderBrush"
-                                    Value="{DynamicResource PrimaryBrush}"/>
+                                    Value="{DynamicResource TextPrimaryBrush}"/>
                             <Setter TargetName="Ring" Property="BorderBrush"
-                                    Value="{DynamicResource PrimaryBrush}"/>
+                                    Value="{DynamicResource TextPrimaryBrush}"/>
                         </Trigger>
                         <Trigger Property="IsKeyboardFocusWithin" Value="True">
                             <Setter TargetName="Ring" Property="BorderBrush"
-                                    Value="{DynamicResource PrimaryBrush}"/>
+                                    Value="{DynamicResource TextPrimaryBrush}"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -287,12 +287,12 @@
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsHighlighted" Value="True">
                             <Setter TargetName="Bd" Property="Background"
-                                    Value="{DynamicResource SurfaceAltBrush}"/>
+                                    Value="{DynamicResource SurfaceSunkenBrush}"/>
                         </Trigger>
                         <Trigger Property="IsSelected" Value="True">
                             <Setter TargetName="Bd" Property="Background"
-                                    Value="{DynamicResource SurfaceAltBrush}"/>
-                            <Setter Property="Foreground" Value="{DynamicResource PrimaryBrush}"/>
+                                    Value="{DynamicResource SurfaceSunkenBrush}"/>
+                            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
                             <Setter Property="FontWeight" Value="SemiBold"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
@@ -307,31 +307,32 @@
     <!-- 四段网盘选择器的单段（2026-12-05）。
          选中反色：背景 TextPrimaryBrush、文字 SurfaceBrush —— 亮色下黑底白字、
          暗色下白底深字，两套主题都保证对比；未选中透明，悬停浅底。 -->
+    <!-- 2026-12-22（用户）：选中态不要纯黑/纯白实心 → 透明底 + 1px 描边圈；
+         悬停仍是极淡底。设置页八段网盘图标选择器用。 -->
     <Style x:Key="PanThreadSegment" TargetType="RadioButton">
         <Setter Property="FontFamily" Value="{StaticResource AppFontFamily}"/>
         <Setter Property="FontSize" Value="12.5"/>
         <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
         <Setter Property="Cursor" Value="Hand"/>
-        <Setter Property="Padding" Value="0,6"/>
+        <Setter Property="Padding" Value="0,4"/>
         <Setter Property="Margin" Value="1"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="RadioButton">
-                    <Border x:Name="Bd" Background="Transparent" CornerRadius="8"
+                    <Border x:Name="Bd" Background="Transparent" CornerRadius="6"
+                            BorderThickness="1" BorderBrush="Transparent"
                             Padding="{TemplateBinding Padding}">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="Bd" Property="Background"
-                                    Value="{DynamicResource SurfaceAltBrush}"/>
-                            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+                                    Value="{DynamicResource SurfaceSunkenBrush}"/>
                         </Trigger>
                         <Trigger Property="IsChecked" Value="True">
-                            <Setter TargetName="Bd" Property="Background"
+                            <Setter TargetName="Bd" Property="Background" Value="Transparent"/>
+                            <Setter TargetName="Bd" Property="BorderBrush"
                                     Value="{DynamicResource TextPrimaryBrush}"/>
-                            <Setter Property="Foreground" Value="{DynamicResource SurfaceBrush}"/>
-                            <Setter Property="FontWeight" Value="SemiBold"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -353,13 +354,10 @@
                                 Background="{DynamicResource SurfaceBrush}"
                                 BorderBrush="{DynamicResource BorderBrushStrong}"
                                 BorderThickness="1.5" VerticalAlignment="Center">
-                            <!-- 暗色模式下对勾"根本看不见"：
-                                 原来勾写死 Stroke="White"，而选中底色是 TextPrimaryBrush ——
-                                 暗色下它是**浅色**（#E8EAF0）→ 白勾画在浅底上直接消失。
-                                 改成 SolidBtnFgBrush（与实心按钮前景同一套）：
-                                 亮色=白勾配深底、暗色=深勾配浅底，两边都有对比度。 -->
+                            <!-- 对勾颜色跟随 SurfaceBrush：亮色=白勾配深底、暗色=深勾配浅底，
+                                 两套主题下都有对比度（选中底色是 TextPrimaryBrush，恒与 Surface 反向）。 -->
                             <Path x:Name="Tick" Data="{StaticResource IconCheck}"
-                                  Stroke="{DynamicResource SolidBtnFgBrush}" StrokeThickness="2.2"
+                                  Stroke="{DynamicResource SurfaceBrush}" StrokeThickness="2.2"
                                   StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                                   Stretch="Uniform" Margin="3" Visibility="Collapsed"/>
                         </Border>

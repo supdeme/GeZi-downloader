@@ -1,15 +1,4 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Globalization;
@@ -20,12 +9,7 @@ using GeZi.Core.Support;
 
 namespace GeZi.Services
 {
-    /// <summary>
-    /// 三段式版本号（主.次.补），用于更新检查。
-    /// <see cref="Version"/> 会带第 4 段
-    /// （<c>2.2.0.0</c>），而需求只按三段比；而且它比较的是 Revision，容易和发布号混淆。
-    /// 这里收窄成三段，语义明确、也便于单测。
-    /// </summary>
+    /// <summary>三段式版本号（主.次.补），用于更新检查。</summary>
     public sealed class UpdateVersion : IComparable<UpdateVersion>, IEquatable<UpdateVersion>
     {
         public int Major { get; private set; }
@@ -39,9 +23,7 @@ namespace GeZi.Services
             Patch = patch;
         }
 
-        /// <summary>
-        /// 解析版本字符串，如 <c>2.2.0</c> / <c>v2.2.0</c> / <c>2.2.0.0</c>。
-        /// </summary>
+        /// <summary>解析版本字符串，如 2.2.0 / v2.2.0 / 2.2.0.0。</summary>
         /// <remarks>
         /// · 允许可选的 <c>v</c>/<c>V</c> 前缀；
         /// · 接受 1~4 段，<b>只用前三段</b>，第 4 段（AssemblyRevision）忽略 ——
@@ -81,7 +63,7 @@ namespace GeZi.Services
             return true;
         }
 
-        /// <summary>把 <see cref="Version"/>（程序集版本）转成三段式。</summary>
+        /// <summary>把 （程序集版本）转成三段式。</summary>
         public static UpdateVersion FromVersion(Version v)
         {
             if (v == null) return null;

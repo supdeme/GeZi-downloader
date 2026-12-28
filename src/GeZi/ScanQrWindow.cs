@@ -1,15 +1,4 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Collections.Generic;
@@ -34,17 +23,7 @@ using WpfImage = System.Windows.Controls.Image;   // 避免与 System.Drawing.Im
 
 namespace GeZi
 {
-    /// <summary>
-    /// 「识别二维码」对话框（2026-10-04 新增）。
-    /// 夸克分享有时只给一张二维码图片、不给文本链接（用户原话：
-    /// 「有些时候夸克的分享链接不是一点点形式而是二维码」）。原来只能手动
-    /// 把图存下来、再找第三方工具扫，很断。这里做进软件里。
-    /// 按"顺手程度"排：
-    ///   1. Ctrl+V 直接粘贴剪贴板里的截图 ← 默认，最快（截图后不用存盘）
-    ///   2. 「选择图片…」从磁盘挑
-    ///   3. 直接把图片文件拖到窗口上
-    /// 三条路统一走 <see cref="QrDecoder"/> 解码，成功后把文本回传给主窗。
-    /// </summary>
+    /// <summary>「识别二维码」对话框（2026-10-04 新增）。</summary>
     internal sealed class ScanQrWindow : Window
     {
         private readonly Action<string> _onDecoded;   // 解出的文本（保证非空）
@@ -62,9 +41,7 @@ namespace GeZi
         private TextBlock _statusText;
         private Button _decodeBtn;
 
-        /// <summary>
-        /// 打开扫码窗口。<paramref name="onDecoded"/> 在解码成功后被调用（文本非空）。
-        /// </summary>
+        /// <summary>打开扫码窗口。 在解码成功后被调用（文本非空）。</summary>
         public ScanQrWindow(Action<string> onDecoded, Action<string> log)
         {
             _onDecoded = onDecoded;
@@ -72,16 +49,7 @@ namespace GeZi
 
             Title = "识别二维码";
             ResizeMode = ResizeMode.NoResize;
-            // 520×560 → 440×440：
-            //   原来预览卡是 Star 行拉伸占满整个窗口（白框巨大），
-            //   现在预览卡固定 220 高、居中，窗口跟着收小。
             // 🚨 2026-11-08（用户：「扫描二维码界面长方形应该正方形」）：
-            //   460×620 是竖长方形，预览卡 300×300 正方形浮在中间，上下留了 200px 死白，
-            //   视觉重心（二维码）被冲淡。改成 460×470 近正方形：
-            //   内容 = 上边距 20 + 预览 300 + 按钮区约 48 + 下边距 18 ≈ 386，470 留够状态行展开。
-            // 2026-12-06（用户：「这个窗口太大了」）：520×520 → **420×470**。
-            // 这是一个只做一件事的小弹窗：宽度够放一张预览图，高度够放虚线投放区 + 两个按钮，
-            // 不需要方形大窗。
             DialogChrome.StyleWindow(this, 420, 440);
             // 圆角与标题栏深浅在 OnSourceInitialized 里设 —— 构造函数里窗口句柄还是
             // IntPtr.Zero，那里调是静默无效的（曾经因为这一行以为"圆角已经加过了"）。
@@ -111,14 +79,7 @@ namespace GeZi
         private void BuildUi()
         {
             // 2026-12-06（用户：「还是太丑了」「窗口太大了」「我要的是重构」）：
-            //   上一版只是把卡片去掉了，骨架还是「一个巨大的空框 + 满屏留白」——
-            //   大厂做这种"导入一张图"的弹窗时，尺寸和层级是这样的：
-            //   · 窗口窄小（一次只做一件事），400~440 宽足够；
-            //   · 空态是一个**虚线投放区**（而不是 1px 实线大框），里面只有图标 + 两行字；
-            //   · 有图时图片直接占满预览高度，下面一行小字写"尺寸 · 来源"；
-            //   · 说明只出现**一次**（上一版顶部说明和框内文案重复了）；
-            //   · 底部只留「选择图片…」和主按钮「识别」，取消交给标题栏的 ✕。
-            var root = new Grid { Margin = new Thickness(20, 14, 20, 16) };
+            var root = new Grid { Margin = new Thickness(24, 18, 24, 20) };
             root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // 预览 / 投放区
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });   // 尺寸/状态
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });   // 按钮
@@ -151,7 +112,7 @@ namespace GeZi
             var emptySub = new TextBlock
             {
                 Text = "也支持 PNG / JPG / BMP / GIF / WebP",
-                FontSize = 11,
+                FontSize = 12,
                 Margin = new Thickness(0, 6, 0, 0),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextAlignment = TextAlignment.Center,
@@ -173,8 +134,13 @@ namespace GeZi
             // 只做描边、不铺底色 —— 上一版那个巨大实线空框正是"丑"的来源。
             var dashed = new System.Windows.Shapes.Rectangle
             {
-                RadiusX = 12,
-                RadiusY = 12,
+                // 2026-12-22（用户：「当初只是让你把虚线圆角正方形缩小一点，怎么直接给我整没了」）：
+                Width = 280,
+                Height = 280,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                RadiusX = 14,
+                RadiusY = 14,
                 StrokeThickness = 1.4,
                 StrokeDashArray = new System.Windows.Media.DoubleCollection { 4, 3 },
                 Stroke = (TryFindResource("BorderBrushStrong") as System.Windows.Media.Brush)
@@ -389,6 +355,8 @@ namespace GeZi
                     bi = new BitmapImage();
                     bi.BeginInit();
                     bi.CacheOption = BitmapCacheOption.OnLoad;
+                    // 2026-12-26：预览框尺寸有限，按 512px 解码，避免整张原图常驻内存。
+                    bi.DecodePixelWidth = 512;
                     bi.StreamSource = new MemoryStream(bytes);
                     bi.EndInit();
                     bi.Freeze();
@@ -398,6 +366,7 @@ namespace GeZi
                     bi = new BitmapImage();
                     bi.BeginInit();
                     bi.CacheOption = BitmapCacheOption.OnLoad;
+                    bi.DecodePixelWidth = 512;
                     bi.UriSource = new Uri(path);
                     bi.EndInit();
                     bi.Freeze();

@@ -1,19 +1,5 @@
-// GeZi 鸽子下载器
-// Copyright (C) 2026 GeZi contributors
-// SPDX-License-Identifier: AGPL-3.0-or-later
-//
-// 下载前的连通性预检（DNS 解析 + TCP 握手，带退避重试）。
-//
 // 🚨 为什么需要它（2026-10-25 实测事故）：
-// 融合引擎一次性开满 256 条连接，全部同时做**同步** DNS 解析
-// （NetworkConfig 里 DnsRefreshTimeout=0，且 .NET Framework 的 DNS 是同步的）。
-// 只要那一刻 DNS 抖动一下，256 条连接会在 1 秒内全部报
-// 「未能解析此远程名称: 'xxx'」—— 任务直接判死，用户只看到一行英文原始异常，
-// 既没有重试也没有解释。而域名本身并没有下线
-// （实测 dl-pc-sz-cf.pds.uc.cn 可正常解析到 3 个 IP）。
-//
 // 预检把「一次性 256 个并发解析」换成「先解析一次，失败退避重试」：
-// 抖动期间多等几百毫秒就能过去，而不是把整个任务判死。
 
 using System;
 using System.Net;
@@ -23,9 +9,7 @@ using System.Threading.Tasks;
 
 namespace GeZi.DownloadEngine.Transport
 {
-    /// <summary>
-    /// 下载前的连通性预检：先确认域名能解析、端口能握手，再开并发。
-    /// </summary>
+    /// <summary>下载前的连通性预检：先确认域名能解析、端口能握手，再开并发。</summary>
     public static class PreflightProbe
     {
         /// <summary>最多尝试次数（含首次）。</summary>
@@ -34,16 +18,14 @@ namespace GeZi.DownloadEngine.Transport
         /// <summary>单次 TCP 握手超时（毫秒）。</summary>
         private const int TcpTimeoutMs = 5000;
 
-        /// <summary>各次重试前的等待（毫秒）。DNS 抖动通常几百毫秒就恢复。</summary>
+        /// <summary>各次重试前的等待（毫秒）。</summary>
         private static readonly int[] BackoffMs = { 400, 1200, 3000 };
 
-        /// <summary>
-        /// 预检目标地址是否可达。
-        /// </summary>
+        /// <summary>预检目标地址是否可达。</summary>
         /// <param name="url">下载直链。</param>
         /// <param name="cancel">取消令牌。</param>
         /// <param name="log">诊断日志（可为 null）。</param>
-        /// <returns>成功返回 <c>null</c>；失败返回一句中文原因（可直接显示给用户）。</returns>
+        /// <returns>成功返回 null；失败返回一句中文原因（可直接显示给用户）。</returns>
         public static async Task<string> CheckAsync(
             string url,
             CancellationToken cancel,
@@ -108,7 +90,7 @@ namespace GeZi.DownloadEngine.Transport
                 host, lastError ?? "未知原因");
         }
 
-        /// <summary>做一次「解析 + 握手」。成功返回 <c>null</c>，失败返回原因。</summary>
+        /// <summary>做一次「解析 + 握手」。</summary>
         private static async Task<string> TryOnceAsync(
             string host,
             int port,

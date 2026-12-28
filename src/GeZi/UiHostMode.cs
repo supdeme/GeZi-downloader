@@ -1,18 +1,4 @@
 // GeZi —— 多网盘下载器 (WPF/net48)
-// Copyright (C) 2026  GeZi Contributors
-//
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-//
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.IO;
@@ -23,29 +9,7 @@ using System.Windows.Threading;
 
 namespace GeZi
 {
-    /// <summary>
-    /// 隐藏的 UI 宿主：给「不靠人双击」的界面冒烟用。
-    ///
-    /// <para>
-    /// 动机：这个程序的行为几乎全在 <see cref="MainWindow"/> 里，而 MainWindow 的
-    /// 启动路径（构造 → Loaded → 各面板重建 → 异步初始化）**只有真的跑一次才知道有没有炸**。
-    /// 之前所有验证都靠人双击，改完界面代码等于没验证。
-    /// </para>
-    ///
-    /// <para>
-    /// 用法：<c>GeZi-download.exe --uihost</c> —— 建一个 MainWindow 但**永不 Show()**，
-    /// 用 <see cref="Dispatcher.PushFrame"/> 手动泵几轮消息（启动期的 async 初始化都在这里跑），
-    /// 然后 Close + 按结果退出：0 = 窗口构造成功且 Content 非空；1 = 泵消息时抛异常；2 = 构造失败。
-    /// </para>
-    ///
-    /// <para>
-    /// 🚨 2026-12-05：第一次跑这个宿主就暴露了两件事：
-    /// ① 宿主自身把 <c>BeginInvoke(delegate, priority)</c> 的重载写反了（优先级被当成委托参数，
-    /// 执行时 <c>TargetParameterCountException</c>，宿主永远超时）；
-    /// ② 用 <c>DispatcherPriority.Background</c> 的回调去结束 <see cref="DispatcherFrame"/> 会被
-    /// 更高优先级的渲染/输入任务饿死，帧永不退出 —— 现在改成 <see cref="DispatcherTimer"/> 定时结束。
-    /// </para>
-    /// </summary>
+    /// <summary>隐藏的 UI 宿主：给「不靠人双击」的界面冒烟用。</summary>
     internal static class UiHostMode
     {
         private const string Switch = "--uihost";
@@ -79,9 +43,7 @@ namespace GeZi
             return false;
         }
 
-        /// <summary>
-        /// 跑冒烟场景。返回 false = 调用方应继续正常启动（本方法已处理完）。
-        /// </summary>
+        /// <summary>跑冒烟场景。返回 false = 调用方应继续正常启动（本方法已处理完）。</summary>
         public static bool TryRun(Application app, string[] args)
         {
             if (!Requested(args)) return false;
@@ -93,9 +55,6 @@ namespace GeZi
             //    所以这里不需要、也不能去清它（赋 null 会抛 ArgumentNullException）。
 
             // ⚠️ 重载顺序：BeginInvoke(priority, delegate)。写成 BeginInvoke(delegate, priority)
-            //    会命中 BeginInvoke(delegate, params object[])，把优先级当成**委托参数**传进去，
-            //    执行时抛 TargetParameterCountException —— 本方法自身踩过这个坑（第一次跑 --uihost
-            //    就是这个异常，宿主一直超时）。
             Stage("已请求，排队到 ApplicationIdle");
             app.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
             {
@@ -119,24 +78,20 @@ namespace GeZi
                     Stage("Content=" + (win.Content != null ? "ok" : "null"));
 
                     // 2026-12-06：播放器卡的机械盘遮罩是纯显示层判断，
-                    // 真机上很难反复把下载目录换来换去去验证；
-                    // 这里把它的实际状态打出来，配合 --force-hdd 就能确认遮罩真的生效。
                     try
                     {
-                        string veil = win.PlayerHddVeil == null
+                        string veil = win._settingsPage.PlayerHddVeil == null
                             ? "missing"
-                            : (win.PlayerHddVeil.Visibility == Visibility.Visible ? "visible" : "hidden");
-                        string blur = win.PlayerCardContent != null && win.PlayerCardContent.Effect != null
+                            : (win._settingsPage.PlayerHddVeil.Visibility == Visibility.Visible ? "visible" : "hidden");
+                        string blur = win._settingsPage.PlayerCardContent != null && win._settingsPage.PlayerCardContent.Effect != null
                             ? "on" : "off";
-                        string text = win.PlayerHddHint == null
+                        string text = win._settingsPage.PlayerHddHint == null
                             ? "missing"
-                            : (win.PlayerHddHint.Visibility == Visibility.Visible ? "visible" : "hidden");
+                            : (win._settingsPage.PlayerHddHint.Visibility == Visibility.Visible ? "visible" : "hidden");
                         Stage("PlayerHddMask=" + veil + " hint=" + text + " blur=" + blur);
 
-                        // 速度档位滑块的底色：2026-12-06 起它绑的是主题资源
-                        // SpeedStandardThumbBrush，不再是代码里写死的白。
                         // 打出实际颜色就能确认链路没断（none = 绑定失败）。
-                        var thumbBrush = win.SpeedThumb != null ? win.SpeedThumb.Background as SolidColorBrush : null;
+                        var thumbBrush = win._settingsPage.SpeedThumb != null ? win._settingsPage.SpeedThumb.Background as SolidColorBrush : null;
                         Stage("SpeedThumb=" + (thumbBrush != null ? thumbBrush.Color.ToString() : "none"));
 
                         // 2026-12-06：左下角小贴士 —— 确认它挂上去了、内容非空。
@@ -172,7 +127,7 @@ namespace GeZi
                     try
                     {
                         var wp = new GeZi.Controls.HorizontalWheelPicker();
-                        wp.SetItems(new[] { "16", "32", "64", "128", "256", "512", "1024", "2048", "3000", "4096" }, 5);
+                        wp.SetItems(new[] { "16", "32", "64", "128", "256", "512", "1024", "2048" }, 5);
                         wp.Measure(new Size(380, 56));
                         wp.Arrange(new Rect(0, 0, 380, 56));
                         wp.UpdateLayout();
@@ -196,11 +151,7 @@ namespace GeZi
                         Stage("WheelPicker=失败 " + ex.GetType().Name + " " + ex.Message);
                     }
 
-                    // ⚠️ 这里**不调 win.Close()**：实测在「从未 Show 过」的窗口上 Close() 会卡死
-                    //    （宿主进程带着 159MB 常驻、日志停在「泵第 3 轮完成」之后），
-                    //    大概率是托盘/WebView2 之类的销毁等待在没人 Show 的窗口上没有完成条件。
-                    //    冒烟的目的是「构造 + 启动期初始化能不能跑通」，不是验证关闭路径
-                    //    （关闭路径有真机双击覆盖），所以直接交给 Application.Shutdown 收尾。
+                    // 冒烟的目的是「构造 + 启动期初始化能不能跑通」，不是验证关闭路径
                     Stage("跳过 Close（未 Show 过的窗口上会卡死）");
                 }
 
@@ -213,12 +164,7 @@ namespace GeZi
             return true;
         }
 
-        /// <summary>
-        /// 泵 <paramref name="ms"/> 毫秒的消息。
-        /// 🚨 不能用「Background 优先级的 BeginInvoke 去结束帧」：界面在启动期持续产生
-        /// Render/Input/Loaded 优先级更高的任务，Background 回调会被一直往后排，帧永不退出
-        /// （第一次实现的宿主就是这么挂死的）。DispatcherTimer 走 Send 优先级，必定能结束帧。
-        /// </summary>
+        /// <summary>泵 毫秒的消息。</summary>
         private static void PumpFor(int ms)
         {
             var frame = new DispatcherFrame();

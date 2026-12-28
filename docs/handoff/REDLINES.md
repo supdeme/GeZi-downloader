@@ -75,7 +75,8 @@ bash（MSYS）下恒定 `MSB3883: 意外的异常` + `拒绝访问`，根因是 
 
 **17. 账号与分享是两件事**：`_activeKind`（当前登录账号）≠ `_panKind`（当前分享）。UC 走 `PanKind==2||3`（`UsesProvider`），**不能写成"不是夸克"** —— 写成后者会让 UC 用错客户端取链，CDN 直接 403。
 
-**18. 免转存只对夸克 / UC 成立**（用户原话：linkswift 只有夸克和 uc 可以免转存）。阿里 / 迅雷内部就是转存→取链→删副本。
+**18. 免转存能力以 `LinkRoutePolicy.SupportsNoSaveDirectLink` 为准：夸克 / UC / 移动 / 城通支持，阿里 / 迅雷 / 天翼 / PikPak 走转存→取链→删副本。**
+2026-12-23 核对八家能力后补充：右键「免转下载」入口按该策略显示，不再按 `UsesProvider` 一刀切隐藏（移动/城通也能用）。
 
 **19. 夸克 `share_fid_token` 必须与列目录时的 `stoken` 整组传递**，换一个 stoken 配旧 token → HTTP 403 / code 41020。
 
@@ -175,8 +176,10 @@ ETag 探测不到、文件总长当时还没测出来，都是**常态**（CDN �
 
 **39. 换链要在分片级做，不许为了换一条链把整个服务实例重建。**
 重建 = 速度统计归零 + 连接车道全灭 + 重扫续传表（几百毫秒空窗），用户看得见「又重来了」。
-正路：`ChunkDownloader` 撞到 401/403/412 → `DownloadConfiguration.TryRefreshLinkAsync`（3 秒复用，512 路只取一次）→
-`Request.Redirect` → 抛 `LinkRefreshedException` → `Download()` 零退避原地重试。
+正路：`ChunkDownloader` 撞到 401/403/412 → `DownloadConfiguration.TryRefreshLinkAsync`（single-flight，3 秒复用，并发只取一次）→
+`Request.Redirect`（同一条链返回 false，不算换链）→ 抛 `LinkRefreshedException` → `Download()` 原地重试（401/403/412 零退避）。
+**502/503/504 是限流不是签名过期**：换链后退避 `TransientRefreshDelayMs`（默认 500ms），每片最多 `MaxTransientLinkRefreshes`（默认 3）次，
+并先记 `Chunk.MarkNoProgress()`，达 `StalledChunkRounds` 就 `MarkCooldown` 让路（2026-12-23：迅雷 16 路 503 零退避死循环）。
 外层 `FusionDownloader` 的重建换链**只作兜底**（连续失败/取不到链时）。
 位置：`Request.Redirect`、`LinkRefreshedException`、`DownloadConfiguration.TryRefreshLinkAsync`、`ChunkDownloader`。
 
@@ -193,7 +196,8 @@ ETag 探测不到、文件总长当时还没测出来，都是**常态**（CDN �
 用户一天内被这样打断九次（12:31~12:45），每次都得从 41% 重来。
 规则：达阈值只调 `Chunk.MarkCooldown(StalledChunkCooldownSeconds)` 并**正常返回**，
 worker 在 `finally` 里看到冷却就延迟放回队列，连接立刻让给别的分片；冷却结束自动重试，续传点不动。
-`NoProgressRounds` 必须在设冷却时清零（否则带着 30 回来立刻再熔断）。502/503/504 走换链，但**要记一轮无进展**（有界）。
+`NoProgressRounds` 必须在设冷却时清零（否则带着 30 回来立刻再熔断）。502/503/504 走换链，但**先 MarkNoProgress 并有界**：
+换链后退避 500ms、每片上限 3 次，达阈值就 MarkCooldown 让路（2026-12-23）。
 位置：`Chunk.MarkCooldown` / `IsCoolingDown`、`ChunkDownloader` 熔断分支、`DownloadService` worker `finally`。
 
 **42. 总长未知的进度帧不许覆盖界面百分比。**
@@ -224,7 +228,7 @@ worker 在 `finally` 里看到冷却就延迟放回队列，连接立刻让给�
 迅雷多了 6 / 8 两档（`XunleiThreadPresets`），其余三家仍用 `ThreadPresets`。
 弹窗里「初值定位 / 恢复默认 / 选中写盘」三处都要按 `PanKind` 取对应数组 ——
 漏一处就会出现「下拉显示 8、实际写进去 16」这种静默错位（索引对不上，用户看不出）。
-默认值不许跟着改：迅雷仍是 16，新档位只是放开可选范围。
+默认值：迅雷默认 8（2026-12-23：16 路实测部分分片 503；旧配置 `ThreadsXunlei=16` 首次加载迁移为 8，用户仍可在设置里手动选 16），新档位只是放开可选范围。
 位置：`MainWindow.xaml.cs` 的两个数组、`MainWindow.Settings.cs` 的 `presetsOf`。
 
 **46. 去重摘要行不许上屏。**
@@ -304,3 +308,70 @@ UC 单 IP 总带宽 7~8 MB/s、阿里单 IP 2.5 MB/s 硬限，换链换不掉 IP
 需要描边场合（菜单图标、旋转 spinner）一律用 `IconRefreshStroke`（Lucide `refresh-cw`）。
 新增图标时先看有没有 `F1` 前缀，有就说明它是填充几何。
 位置：`src/GeZi/Resources/Icons.xaml`、`MainWindow.xaml` 的 `TaskRetryItem` / `PanStateBusySpin`。
+
+**55. 分享探活只认服务端明确说分享被删/取消；提取码/访问码错、空目录、网络/限流/登录态一律不下「已失效」结论。**
+八家统一走 `ShareProbeClassifier.FromApiException` + `ProbeShareVerdictAsync`：
+`LooksInvalidByWording` 不得把 `LooksPasscodeError` 当失效（提取码错只是这次没给对码）；
+`ListShareAsync` 返回空列表也只是「有效但空」，不能判失效；根 `fid` 传 `"0"` 时每家自己归一化
+（夸克/UC 0、阿里 root、迅雷空串、139 root、城通根入口、天翼根文件 id、PikPak 空）。
+`HistoryStore` / `FavoriteStore` 的失效结论带 `ValidityVersion = 2` 才缓存，旧版本结论一律重探；
+重探为有效时必须收起旧红标。位置：`ShareProbeClassifier.cs`、`MainWindow.Favorites.cs`、`MainWindow.History.cs`、八家 provider。
+
+**56. 转存根目录统一叫 `GeZi`；禁止再在根目录建 `GeZi临时转存_*`。**
+迅雷/夸克/UC 直接用根目录 `GeZi`；阿里/139/天翼/PikPak 用 `GeZi` 根 + `t_<12位十六进制>` 随机子目录
+（并发不冲突、清理只删子目录）；城通客户端尚未实现转存（官方 v1/v4 存在 save 类接口，但参数、目标目录与免费账号权限未实测），分享走免转下载。旧版 `GeZi临时转存_<guid>` 由启动清扫
+（无未完成任务/无活任务时）删除。位置：`C139Client.cs`、`TianyiClient.cs`、`PikPakClient.cs`、`MainWindow.Browse.cs`。
+
+**57. 播放器加载状态只允许转圈+文字浮在画面底部，禁止白底状态条/占布局行；全屏用图标库两个图标切换。**
+加载浮层用 Popup（独立 HWND）叠在 VideoArea 底部，不挤压视频区；全屏按钮用 Icons.xaml 的
+Lucide `maximize` / `minimize` 四角样式（`IconFullScreen` / `IconExitFullScreen`，14px、1.7 描边）切换，按钮顺序为
+`VLC` 在左、全屏图标在右；不要自己画裸 path。位置：`PlayerWindow.xaml` / `PlayerWindow.xaml.cs` / `Icons.xaml`。
+
+
+---
+
+**37. 软件永不主动删除续传文件与分片（2026-12-10 用户硬性条件）。**
+
+只有两种情况允许清：① 任务完成；② 用户在界面上手动「删除并移除」这个任务。
+校验失败、资源变更、区间不符、样例指纹不一致、位图与数据文件对不上 —— **一律保留**；
+判据对不上时用「改名归档」（.geziresume.stale-时间戳），不物理删除。
+背景：90 GB 夸克任务下到 40.87 GB，只因一片差 262 KB 判「内容校验失败」，
+ClearResumeAsync() 把整份续传记录删掉，用户点重试只能从 0 开始。
+位置：DownloadService.ClearResumeAsync 的全部调用点、FileResumeStore.ClearAsync。
+
+---
+
+**38. 边下边看的可读判据必须「分片收满 **或** 这段真写下去过」，只判分片是死锁。**
+2026-12-13 实测：分片 0 收 334954/1048576、连接 0 B/s、换链 3/3 用完，
+`IsRangeDownloaded` 因为「整片没收满」连第一个字节都不给 → 代理每 10 秒断开一次让播放器重试 →
+重试还是等同一片 → 「等多久都无法观看」，而全局速度一直 10 MB/s。
+现在：共写用 `SharedFileStorage.Ledger.Covers(from,to)`（写入区间并集）兜底，
+分片没满也能读已经写好的那段；顺序写直接看 `Storage.Length`。
+另外 `PreemptMinBytes`（512KB）会让 1MB 的分片「剩余不足 1MB」时切不动 ——
+播放器卡住的那一片必须用 64KB 下限切（`PlaybackSplitMinBytes`）。
+位置：`DownloadService.IsRangeDownloaded` / `ChunkWriteLedger.Covers` / `PreemptRound` 的 2.5 段。
+
+**39. UI 图标一律用 `src/GeZi/Resources/Icons.xaml` 现有几何库，禁止自绘 path。**
+2026-12-21 用户明确要求（关于页第四版）：「图标能用图标库里的吗，不要再自己画了」。
+Icons.xaml 是全项目唯一图标源（24×24 viewBox、1.7 描边规格），界面上任何 Path 都必须
+引用其中已有的 `x:Key`；要新图标先加进 Icons.xaml 再引用，不许在页面 XAML 里写裸 geometry。
+选图标时按语义挑（例：高速下载=IconDownload，断点续传=IconHistory，别拿 IconActivity
+心电图当"高速"）。
+
+**40. 视觉/动效优先找现成视觉库或成熟开源实现，没有再自己做（2026-12-25 用户定为最重要的记忆之一）。**
+用户原话：「以后想做这些视觉上的东西优先找那些视觉库而不是自己做，没有再自己做，记作最重要的记忆之一」。
+顺序：① 先看现成视觉库/控件库/开源实现（WPF UI / HandyControl / ModernWpf / MahApps / MaterialDesignInXaml 等，
+或大厂公开的设计规范与动效参数）；② 能直接引用或照搬参数的就用现成的；③ 确实没有再自己写，
+自己写也要对齐大厂参数（时长 120–220ms、CubicEase EaseOut、只动 Opacity/Transform 不触发布局）。
+背景：2026-12-25 用户连续三轮指出灵动岛、关闭按钮 hover、圆角、动画「不像大厂」——
+根因是每次都凭感觉自己画，没有先查现成库和大厂规范。
+
+
+**48. 网盘是八家，不是四家（2026-12-25 用户纠正）。**
+`PanKind` 枚举：Quark / Uc / Aliyun / Xunlei / C139（移动云盘）/ Ctfile（城通网盘）/ Tianyi（天翼云盘）/ PikPak。
+任何「四网盘」「四家」的表述都是过时记忆；改动、审计、汇报矩阵一律按八家给。
+
+**49. 不确定的任务先搜索网络确认大厂做法，不要闭门造车（2026-12-26 用户定为最重要的记忆之一）。**
+用户原话：「不确定的任务可以搜索网络确认大厂如何做不要自己一个人闭门造车不要自己一个人闭门造车你要明白吗.这句话写进记忆」。
+遇到不确定的实现（内存写缓存、托盘图标、校验逻辑、并发策略等），先用 `web_search` / `web_fetch` 查大厂公开做法与参数，
+再动手；不要凭感觉自己编。

@@ -1,18 +1,4 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-//
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-//
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Globalization;
@@ -20,24 +6,7 @@ using Microsoft.Win32;
 
 namespace GeZi.Core.Support
 {
-    /// <summary>
-    /// WebView2 运行时（Evergreen）检测。
-    /// <para>
-    /// <b>为什么需要它：</b>内嵌登录依赖 WebView2 运行时。Windows 11 系统预装，
-    /// Windows 10 绝大多数已有（Edge 会顺带安装），但确实有少数机器没有
-    /// （企业/教育环境脱离 Windows Update、LTSC、精简系统等）。
-    /// </para>
-    /// <para>
-    /// <b>设计原则：缺失绝不阻塞程序。</b>
-    /// 检测失败只意味着"内嵌登录"这个便捷入口不可用，
-    /// 手动粘贴 Cookie 的通道始终可用 —— 所以这里只返回事实，不抛异常、不弹窗。
-    /// </para>
-    /// <para>
-    /// 检测方式采用微软官方文档推荐的两处注册表 <c>pv</c> 值
-    /// （HKLM 用于 per-machine 安装，HKCU 用于 per-user 安装）；
-    /// 任一存在且版本 &gt; 0.0.0.0 即视为已安装。
-    /// </para>
-    /// </summary>
+    /// <summary>WebView2 运行时（Evergreen）检测。</summary>
     public static class WebView2Runtime
     {
         /// <summary>WebView2 Runtime 的固定产品 GUID（微软文档给定，不要改）。</summary>
@@ -51,9 +20,7 @@ namespace GeZi.Core.Support
         public const string ConsumerDownloadUrl =
             "https://developer.microsoft.com/microsoft-edge/webview2/consumer/";
 
-        /// <summary>
-        /// 是否已安装可用的 WebView2 运行时。
-        /// </summary>
+        /// <summary>是否已安装可用的 WebView2 运行时。</summary>
         public static bool IsInstalled
         {
             get
@@ -63,10 +30,7 @@ namespace GeZi.Core.Support
             }
         }
 
-        /// <summary>
-        /// 取运行时版本号；未安装返回空串。
-        /// 解析失败也返回空串（宁可当作没装，也不让检测本身抛异常）。
-        /// </summary>
+        /// <summary>取运行时版本号；未安装返回空串。</summary>
         public static string GetVersion()
         {
             // 64 位系统上 per-machine 安装写在 WOW6432Node 下
@@ -110,9 +74,7 @@ namespace GeZi.Core.Support
             }
         }
 
-        /// <summary>
-        /// 给用户看的一句话状态说明（设置页直接展示）。
-        /// </summary>
+        /// <summary>给用户看的一句话状态说明（设置页直接展示）。</summary>
         public static string DescribeStatus()
         {
             string v = GetVersion();
@@ -124,9 +86,7 @@ namespace GeZi.Core.Support
             return "WebView2 运行时已就绪（" + v + "），可使用内嵌登录。";
         }
 
-        /// <summary>
-        /// 版本字符串是否可解析为有效版本（自测用；也用于判断异常返回值）。
-        /// </summary>
+        /// <summary>版本字符串是否可解析为有效版本（自测用；也用于判断异常返回值）。</summary>
         public static bool IsValidVersionString(string v)
         {
             if (string.IsNullOrWhiteSpace(v))
@@ -155,28 +115,8 @@ namespace GeZi.Core.Support
             return parsed.ToString();
         }
 
-        /// <summary>
-        /// 生成一份"临时、隔离"的 WebView2 用户数据目录路径。
-        /// <para>
-        /// 用独立目录而不是默认位置，原因：不让网盘登录态写进用户自己的浏览器配置，
-        /// 也避免与本机 Edge 的会话互相干扰（同类项目 wenxi 在 Windows 上同样用隔离配置）。
-        /// </para>
-        /// <para>
-        /// <b>三级回退（实测必需）：</b>
-        /// 优先 <c>%LOCALAPPDATA%\GeZi\webview2</c>；该路径被 ACL/安全软件拒绝时
-        /// （实测会抛 UnauthorizedAccessException）退到 <c>%TEMP%</c>；
-        /// 再不行退到程序目录下的 <c>webview2-data</c>。全失败才返回 null。
-        /// </para>
-        /// <para>
-        /// <b>为什么要能固定：</b>登录窗口如果每次都换新目录，用户每打开一次就得重登一次，
-        /// 而且阿里这类"登录态只活在 localStorage"的站点，窗口一关会话就彻底没了。
-        /// 传 <c>profileKey</c> 让同一家网盘共用一份配置，登录一次即可复用。
-        /// </para>
-        /// </summary>
-        /// <param name="profileKey">
-        /// 固定 profile 名（如 "aliyun"）。给定时使用 <c>profile-{key}</c> 这个**固定目录**，
-        /// 登录态可跨窗口复用；不给则每次生成随机目录（自检用）。
-        /// </param>
+        /// <summary>生成一份"临时、隔离"的 WebView2 用户数据目录路径。</summary>
+        /// <param name="profileKey">固定 profile 名（如 "aliyun"）。</param>
         public static string CreateIsolatedDataFolder(string profileKey = null)
         {
             string suffix;
@@ -242,6 +182,110 @@ namespace GeZi.Core.Support
                 }
             }
             return null;      // 全失败：调用方回退到 WebView2 默认目录
+        }
+
+
+        /// <summary>账号专属 profile 的映射文件（每行 kind|accountId|profileKey）。</summary>
+        private static string AccountProfileMapPath()
+        {
+            try
+            {
+                string dir = System.IO.Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "GeZi", "webview2");
+                System.IO.Directory.CreateDirectory(dir);
+                return System.IO.Path.Combine(dir, "account-profiles.txt");
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        /// <summary>给账号生成专属 profile 键（只含字母数字，配合 CreateIsolatedDataFolder 用）。</summary>
+        public static string ProfileKeyForAccount(string kindName, string accountId)
+        {
+            string raw = (kindName ?? "pan") + "-" + (accountId ?? "");
+            string hash;
+            try
+            {
+                using (var md5 = System.Security.Cryptography.MD5.Create())
+                {
+                    byte[] h = md5.ComputeHash(System.Text.Encoding.UTF8.GetBytes(raw));
+                    hash = BitConverter.ToString(h, 0, 6).Replace("-", "").ToLowerInvariant();
+                }
+            }
+            catch
+            {
+                hash = Guid.NewGuid().ToString("N").Substring(0, 12);
+            }
+            return (kindName ?? "pan").ToLowerInvariant() + "-" + hash;
+        }
+
+        /// <summary>登记「账号 → 专属 profile 键」映射（登录成功后调用）。</summary>
+        public static void RegisterAccountProfile(string kindName, string accountId, string profileKey)
+        {
+            if (string.IsNullOrEmpty(kindName) || string.IsNullOrEmpty(accountId) || string.IsNullOrEmpty(profileKey))
+                return;
+            try
+            {
+                string path = AccountProfileMapPath();
+                if (string.IsNullOrEmpty(path))
+                    return;
+                var lines = new System.Collections.Generic.List<string>();
+                if (System.IO.File.Exists(path))
+                {
+                    foreach (string line in System.IO.File.ReadAllLines(path))
+                    {
+                        if (string.IsNullOrWhiteSpace(line))
+                            continue;
+                        string[] parts = line.Split('|');
+                        if (parts.Length >= 3
+                            && string.Equals(parts[0], kindName, StringComparison.OrdinalIgnoreCase)
+                            && string.Equals(parts[1], accountId, StringComparison.Ordinal))
+                            continue;
+                        lines.Add(line);
+                    }
+                }
+                lines.Add(kindName + "|" + accountId + "|" + profileKey);
+                System.IO.File.WriteAllLines(path, lines.ToArray());
+            }
+            catch
+            {
+                // 映射写失败只影响下次续期能否找到专属 profile（会退回共享 profile + 归属校验），不影响登录本身。
+            }
+        }
+
+        /// <summary>查账号的专属 profile 键；没有登记返回 false。</summary>
+        public static bool TryGetAccountProfile(string kindName, string accountId, out string profileKey)
+        {
+            profileKey = null;
+            if (string.IsNullOrEmpty(kindName) || string.IsNullOrEmpty(accountId))
+                return false;
+            try
+            {
+                string path = AccountProfileMapPath();
+                if (string.IsNullOrEmpty(path) || !System.IO.File.Exists(path))
+                    return false;
+                foreach (string line in System.IO.File.ReadAllLines(path))
+                {
+                    if (string.IsNullOrWhiteSpace(line))
+                        continue;
+                    string[] parts = line.Split('|');
+                    if (parts.Length >= 3
+                        && string.Equals(parts[0], kindName, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(parts[1], accountId, StringComparison.Ordinal))
+                    {
+                        profileKey = parts[2];
+                        return !string.IsNullOrEmpty(profileKey);
+                    }
+                }
+            }
+            catch
+            {
+                // 映射读失败按「没有专属 profile」处理，调用方会退回共享 profile 并做归属校验。
+            }
+            return false;
         }
 
         /// <summary>清理隔离数据目录（登录窗口关闭后调用，避免残留会话文件）。</summary>

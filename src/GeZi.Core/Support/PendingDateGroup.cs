@@ -1,27 +1,10 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
 
 using System;
 
 namespace GeZi.Core.Support
 {
-    /// <summary>
-    /// 续传任务的「日期分组」判据（今天 / 昨天 / 更早）。
-    ///
-    /// <para>
-    /// 抽到 Core 是为了让 GeZi.SelfTest 能直接断言跨零点、跨年、未知值这些边界 ——
-    /// 自检项目不引用 WPF 主项目（见 <see cref="SourceKey"/> 的同款理由）。
-    /// UI 侧 <c>PendingTask.DateGroupLabel()</c> 只做一层转发。
-    /// </para>
-    /// <para>
-    /// ⚠️ 判据按**本地日期**而非 UTC：用户在 Asia/Shanghai，UTC 的今天从早上 8 点才开始，
-    /// 用 UTC 会把「本地今天凌晨」误分到昨天。ticks 存的是本地时间。
-    /// </para>
-    /// </summary>
+    /// <summary>续传任务的「日期分组」判据（今天 / 昨天 / 更早）。</summary>
     public static class PendingDateGroup
     {
         /// <summary>分组标签：今天 / 昨天 / M月d日 / 更早。</summary>

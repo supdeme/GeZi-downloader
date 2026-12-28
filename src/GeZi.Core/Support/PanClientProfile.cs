@@ -1,38 +1,11 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
 
 using System;
 using System.Collections.Generic;
 
 namespace GeZi.Core.Support
 {
-    /// <summary>
-    /// 四家网盘的「客户端身份档案」——取链与下载必须共用同一份。
-    ///
-    /// <para>
-    /// 🚨🚨 为什么需要它：服务端判定「你是不是官方客户端」看的是一整组特征
-    /// （UA / Channel / 版本号 / 查询参数 sys、ve / Sec-Ch-Ua / Sec-Fetch-* / Origin / Referer），
-    /// 不是只看 UA 字符串。原来这些值散在 QuarkSession（取链层）、
-    /// FusionDownloader.BuildOptions（下载层）、各家 Constants 里各写一份 ——
-    /// 结果就是**取链时是完整浏览器客户端、下载时只剩 UA/Referer/Origin/Cookie 四个头**，
-    /// 身份自相矛盾。UC 对非会员账号的视频下发「请使用 UC 浏览器播放」引导流，
-    /// 与这个缺口高度相关。
-    /// </para>
-    ///
-    /// <para>
-    /// 取值交叉对照了 refs/LinkSwift（config 里的 ua.main / secCh / getLink 查询串）
-    /// 与 refs/YunX/Agent.md（GUEST_UA + Sec-Ch-Ua + Referer/Origin）两个独立项目。
-    /// </para>
-    ///
-    /// <para>
-    /// 放在 Core 是为了让 GeZi.SelfTest 能直接断言「取链头与下载头一致」，
-    /// 且 DownloadEngine 不需要反向引用 Providers。
-    /// </para>
-    /// </summary>
+    /// <summary>四家网盘的「客户端身份档案」——取链与下载必须共用同一份。</summary>
     public static class PanClientProfile
     {
         /// <summary>一条身份档案。</summary>
@@ -117,10 +90,8 @@ namespace GeZi.Core.Support
                 UseOpenSsl = false,
             };
 
-            // ---------------- UC ----------------
-            // 对齐 refs/LinkSwift/user.js:431~434 与 refs/YunX/Agent.md:440
             // ⚠️ Channel 必须是 ucpan_other_ch（原来误用夸克的 pckk_other_ch）；
-            //    Sec-Ch-Ua 必须与 UA 里的 Chromium/100 对齐。
+            // Sec-Ch-Ua 必须与 UA 里的 Chromium/100 对齐。
             const string ucUa =
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) uc-cloud-drive/2.5.20 Chrome/100.0.4896.160 " +
@@ -140,8 +111,6 @@ namespace GeZi.Core.Support
                 UseOpenSsl = true,
             };
 
-            // ---------------- 阿里云盘 ----------------
-            // 身份是「网页版 adrive」，不是客户端。OSS 直链签名把 Referer 算进去了，
             // 必须是 https://www.alipan.com/（不能改回 aliyundrive.com）。
             const string aliUa =
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
@@ -159,9 +128,7 @@ namespace GeZi.Core.Support
                 UseOpenSsl = false,
             };
 
-            // ---------------- 迅雷云盘 ----------------
             // 🚨 禁止 Sec-Ch-Ua：XunleiLogin.cs:372 实测「加了会被判成移动端，
-            //    进而拒绝网页令牌的刷新」。这是反向约束，别顺手补上。
             const string xlUa =
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
@@ -175,6 +142,75 @@ namespace GeZi.Core.Support
                 Query = Dict(),
                 CommonHeaders = Common("empty", "cors", "same-site", null),
                 ForbiddenHeaders = Set("Sec-Ch-Ua", "Sec-Ch-Ua-Mobile", "Sec-Ch-Ua-Platform"),
+                UseOpenSsl = false,
+            };
+
+            // ---------------- 移动 139 ----------------
+            // 下载只需 PC UA + Referer，不带 Cookie/Authorization（预签名直链）。
+            const string c139Ua =
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+            map[Api.PanKind.C139] = new Profile
+            {
+                Kind = Api.PanKind.C139,
+                ApiUserAgent = c139Ua,
+                DownloadUserAgent = c139Ua,
+                Referer = "https://yun.139.com/",
+                Origin = "https://yun.139.com",
+                Query = Dict(),
+                CommonHeaders = Common("empty", "cors", "same-site", null),
+                ForbiddenHeaders = Set("Cookie", "Authorization"),
+                UseOpenSsl = false,
+            };
+
+            // ---------------- 115网盘 ----------------
+            const string ctUa =
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36";
+            map[Api.PanKind.Pan115] = new Profile
+            {
+                Kind = Api.PanKind.Pan115,
+                ApiUserAgent = ctUa,
+                DownloadUserAgent = "Mozilla/5.0 115Browser/36.0.1",
+                Referer = "https://115.com/",
+                Origin = "https://115.com",
+                Query = Dict(),
+                CommonHeaders = Common("empty", "cors", "same-site", null),
+                ForbiddenHeaders = Set("Cookie", "Authorization"),
+                UseOpenSsl = false,
+            };
+
+            // ---------------- 天翼 ----------------
+            // 直链是签名 CDN URL：只替换 &amp; 不重建 query；下载不带 Cookie。
+            const string tyUa =
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+            map[Api.PanKind.Tianyi] = new Profile
+            {
+                Kind = Api.PanKind.Tianyi,
+                ApiUserAgent = tyUa,
+                DownloadUserAgent = tyUa,
+                Referer = "https://cloud.189.cn/web/",
+                Origin = "https://cloud.189.cn",
+                Query = Dict(),
+                CommonHeaders = Common("empty", "cors", "same-site", null),
+                ForbiddenHeaders = Set("Cookie"),
+                UseOpenSsl = false,
+            };
+
+            // ---------------- PikPak ----------------
+            // 官方安卓 UA；下载只带 UA，禁止把 Bearer/Cookie 带上 CDN。
+            const string ppUa = "ANDROID-com.pikcloud.pikpak/1.21.0";
+            map[Api.PanKind.PikPak] = new Profile
+            {
+                Kind = Api.PanKind.PikPak,
+                ApiUserAgent = ppUa,
+                DownloadUserAgent = ppUa,
+                Referer = "",
+                Origin = "",
+                Query = Dict(),
+                CommonHeaders = Dict(),
+                ForbiddenHeaders = Set("Cookie", "Authorization"),
                 UseOpenSsl = false,
             };
 
@@ -197,10 +233,7 @@ namespace GeZi.Core.Support
             return d;
         }
 
-        /// <summary>
-        /// 把档案里的公共头合并进目标字典，并剔除该网盘的禁止项。
-        /// 取链层与下载层都调它，保证两边完全一致。
-        /// </summary>
+        /// <summary>把档案里的公共头合并进目标字典，并剔除该网盘的禁止项。</summary>
         public static void ApplyHeaders(Api.PanKind kind, IDictionary<string, string> target)
         {
             if (target == null) return;
@@ -214,7 +247,7 @@ namespace GeZi.Core.Support
             }
         }
 
-        /// <summary>取链 URL 的查询参数片段（不含前导 ?，已按 pr/fr/sys/ve 排序）。</summary>
+        /// <summary>取链 URL 的查询参数片段（不含前导 ?</summary>
         public static string QueryString(Api.PanKind kind)
         {
             Profile p = For(kind);

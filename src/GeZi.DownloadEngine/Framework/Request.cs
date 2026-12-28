@@ -22,26 +22,21 @@ public class Request
     private readonly Regex _contentRangePattern;
     public Uri Address { get; private set; }
 
-    /// <summary>
-    /// 把这条请求的地址换成新签发的直链（换链）。
-    /// <para>
-    /// 每次真正发请求时才读 <see cref="Address"/>（<c>GetRequest</c> / <c>BuildChunkRequest</c>），
-    /// **已经在飞的那个请求**用的是它自己建好的 <c>HttpWebRequest</c>，不受影响 ——
-    /// 所以换链对用户是不可见的：老连接把手里的分片下完，新起的连接自动走新链。
-    /// </para>
-    /// </summary>
+    /// <summary>把这条请求的地址换成新签发的直链（换链）。同一条链返回 false，避免「换链」原地打转。</summary>
     public bool Redirect(string address)
     {
         if (string.IsNullOrEmpty(address)) return false;
         Uri uri;
         if (!Uri.TryCreate(address, UriKind.Absolute, out uri)) return false;
+        if (Address != null
+            && Uri.Compare(Address, uri, UriComponents.AbsoluteUri, UriFormat.SafeUnescaped,
+                StringComparison.Ordinal) == 0)
+            return false;
         Address = uri;
         return true;
     }
 
-    /// <summary>
-    /// 本次请求使用的配置（取流层需要读 UA / Referer / Cookie 等头）。
-    /// </summary>
+    /// <summary>本次请求使用的配置（取流层需要读 UA / Referer / Cookie 等头）。</summary>
     public RequestConfiguration Configuration
     {
         get { return _configuration; }
@@ -183,19 +178,7 @@ public class Request
         return Address;
     }
 
-    /// <summary>
-    /// 从**已经抓过**的响应头里取资源标识（强 ETag 优先，回退 Last-Modified）。
-    ///
-    /// <para>
-    /// 为什么要这个方法：<see cref="GetFileSize"/> 会先发一次 <c>Range: bytes=0-0</c>
-    /// 把响应头缓存进 <c>_responseHeaders</c>，ETag / Last-Modified 此时已经在手里。
-    /// 下载器随后为了做 If-Range 又单独发一次**完全相同**的探测请求 —— 等于多付一次
-    /// TCP+TLS 握手（OpenSSL 桥实测 200~600ms，夸克 CDN 慢时 1~2 秒）。
-    /// 直接读缓存即可，省掉一次往返。
-    /// </para>
-    ///
-    /// <para>返回空串表示「缓存里没有」，调用方应回退到真实探测。</para>
-    /// </summary>
+    /// <summary>从**已经抓过**的响应头里取资源标识（强 ETag 优先，回退 Last-Modified）。</summary>
     public string GetCachedValidator()
     {
         if (_responseHeaders == null || _responseHeaders.Count == 0)

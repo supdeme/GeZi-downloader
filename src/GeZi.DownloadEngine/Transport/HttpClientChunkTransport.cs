@@ -1,14 +1,4 @@
 // GeZi 鸽子下载器
-// Copyright (C) 2026 GeZi contributors
-// SPDX-License-Identifier: AGPL-3.0-or-later
-//
-// HttpClient 版取流实现（SChannel，连接池复用）。
-//
-// 与 HttpChunkTransport（HttpWebRequest）的区别：HttpClient 内部维护连接池，
-// 多个分片请求复用同一批 TCP/TLS 连接，省掉每片重新握手的开销。
-// 自研引擎（SegmentedDownloader）一直用 HttpClient，实测 83MB 文件 16 线程
-// 能跑到 9.47 MB/s，而 HttpWebRequest 版只有 4.95 MB/s —— 差 1.9 倍。
-// 所以网盘下载默认应走这个实现。
 
 using System;
 using System.Collections.Generic;
@@ -21,9 +11,7 @@ using GeZi.Core.Support;
 
 namespace GeZi.DownloadEngine.Transport
 {
-    /// <summary>
-    /// 基于 <see cref="HttpClient"/> 的取流实现：连接池复用，比 HttpWebRequest 快一倍。
-    /// </summary>
+    /// <summary>基于 的取流实现：连接池复用，比 HttpWebRequest 快一倍。</summary>
     public sealed class HttpClientChunkTransport : IChunkTransport
     {
         /// <summary>共享单例。内部 HttpClient 全局复用（连接池也跟着复用）。</summary>
@@ -40,10 +28,6 @@ namespace GeZi.DownloadEngine.Transport
             handler.MaxConnectionsPerServer = 512;
 
             // 🚨 代理策略必须与 API 层、老引擎完全一致：默认强制直连。
-            // HttpClientHandler 不调这一步时会继承系统代理，本机代理软件常把 CDN 请求
-            // 劫持/限速并改变 TLS ClientHello 指纹 → 触发夸克/UC 的 WAF，
-            // 表现就是"域名能解析但下不动"。老引擎（Legacy/SegmentedDownloader.cs:134）
-            // 一直有这一步，融合引擎的 transport 漏了，属于回归。
             NetworkOptions.ApplyTo(handler);
 
             _client = new HttpClient(handler);
@@ -99,9 +83,6 @@ namespace GeZi.DownloadEngine.Transport
                 .ConfigureAwait(false);
 
             // 请求头在拿到响应时已经全部发出，请求对象到此就可以释放。
-            // 以前这里不释放、只靠 GC 收尾 —— 256 个连接的高频分片请求会攒一堆
-            // 待回收的 HttpRequestMessage，表现为下载中后期 GC 抖动。
-            // （响应流仍然由下面的 OwnedStream 负责连同 resp 一起释放，不受影响。）
             msg.Dispose();
 
             var result = new ChunkResponse();
@@ -141,10 +122,7 @@ namespace GeZi.DownloadEngine.Transport
             return result;
         }
 
-        /// <summary>
-        /// 把「响应体流」和「HttpResponseMessage」绑在一起：流被 Dispose 时
-        /// 连带释放响应消息，确保底层连接回到连接池。
-        /// </summary>
+        /// <summary>把「响应体流」和「HttpResponseMessage」绑在一起：流被 Dispose 时 连带释放响应消息，确保底层连接回到连接池。</summary>
         private sealed class OwnedStream : Stream
         {
             private readonly Stream _inner;

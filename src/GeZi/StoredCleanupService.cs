@@ -1,18 +1,4 @@
 // GeZi —— 多网盘下载器 (WPF/net48)
-// Copyright (C) 2026  GeZi Contributors
-//
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-//
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Collections.Generic;
@@ -26,9 +12,7 @@ using GeZi.Providers.Shared;
 
 namespace GeZi
 {
-    /// <summary>
-    /// 转存清理要用到的宿主能力（只有这四样，接口故意开得很小）。
-    /// </summary>
+    /// <summary>转存清理要用到的宿主能力（只有这四样，接口故意开得很小）。</summary>
     internal interface IStoredCleanupHost
     {
         /// <summary>按网盘取一个可用客户端（当前实例 / 缓存 / 临时新建）；拿不到返回 null。</summary>
@@ -40,26 +24,11 @@ namespace GeZi
         /// <summary>用户是否开着「下载完成后自动清理转存文件」。</summary>
         bool AutoClean { get; }
 
-        /// <summary>写 <c>[详细]</c> 日志（清理是收尾工作，失败只能记日志，不能抛）。</summary>
+        /// <summary>写 [详细] 日志（清理是收尾工作，失败只能记日志，不能抛）。</summary>
         void LogDetail(string msg);
     }
 
-    /// <summary>
-    /// 「为了取链而转存」的临时副本清理（2026-12-05 从 MainWindow.Cleanup.cs 收口出来）。
-    ///
-    /// <para>
-    /// 为什么必须留痕：这些副本是**用户网盘里的真实文件**，漏删占配额且用户看不见；
-    /// 记错网盘会去错客户端删（删不掉还留残留）。所以记账（<c>GeZi.cleanup.txt</c>）必须
-    /// 先于网络删除，且在崩溃/强杀后还能被启动兜底扫出来。
-    /// </para>
-    ///
-    /// <para>
-    /// 🚨 两条不能改的顺序：
-    /// ① <c>item.StoredIds.Clear()</c> 与落盘**必须在** <c>AutoClean</c> 判断之前 ——
-    ///    关掉开关只跳过网络删除，记账照清（否则下次终态重复处理）；
-    /// ② 读失败过的记录**一律不写回**（空集合会把崩溃恢复记录永久抹掉）。
-    /// </para>
-    /// </summary>
+    /// <summary>「为了取链而转存」的临时副本清理（2026-12-05 从 MainWindow.Cleanup.cs 收口出来）。</summary>
     internal sealed class StoredCleanupService
     {
         private readonly IStoredCleanupHost _host;
@@ -69,7 +38,7 @@ namespace GeZi
             _host = host;
         }
 
-        /// <summary>待清理记录，形如 <c>"2|fileId"</c>（前段是 PanKind 的整数值）。</summary>
+        /// <summary>待清理记录，形如 "2|fileId"（前段是 PanKind 的整数值）。</summary>
         private readonly HashSet<string> _storedJournal =
             new HashSet<string>(StringComparer.Ordinal);
 
@@ -79,13 +48,7 @@ namespace GeZi
         private bool _storedJournalLoadFailed;
         private bool _storedSweepStarted;
 
-        /// <summary>
-        /// 目标路径 → 下载条目。任务终态时靠它找回 <see cref="DownloadItem.StoredIds"/>。
-        /// <para>
-        /// 为什么不用 dest 直接存 id 列表：直链过期重取链时 <c>RefreshLinkAsync</c> 会往
-        /// **同一个 DownloadItem 实例**里追加新 id，共享实例才能自动累积。
-        /// </para>
-        /// </summary>
+        /// <summary>目标路径 → 下载条目。</summary>
         private readonly Dictionary<string, DownloadItem> _itemByDest =
             new Dictionary<string, DownloadItem>(StringComparer.OrdinalIgnoreCase);
 
@@ -164,18 +127,7 @@ namespace GeZi
             }
         }
 
-        /// <summary>
-        /// 写转存记录文件，允许别的实例同时读，并在被写占用时短暂重试。
-        /// <para>
-        /// 2026-12-05：用户日志里出现过
-        /// <c>[转存] 恢复日志写入失败: IOException ... GeZi.cleanup.txt 正由另一进程使用</c>。
-        /// 原因是同一目录里跑了两份程序（部署区 + 测试目录），
-        /// <c>File.WriteAllText</c> 默认不允许别人同时持有句柄。
-        /// </para>
-        /// <para>
-        /// 丢一行就是一个永远没人删的云端转存文件，所以这里值得多试几次。
-        /// </para>
-        /// </summary>
+        /// <summary>写转存记录文件，允许别的实例同时读，并在被写占用时短暂重试。</summary>
         private static void WriteJournalShared(string path, string text)
         {
             byte[] bytes = Encoding.UTF8.GetBytes(text);
@@ -199,10 +151,7 @@ namespace GeZi
         }
 
 
-        /// <summary>
-        /// 把一次转存记进 item，并落盘到日志（防崩溃漏清理）。
-        /// 取链成功时调用；直链过期重取链时会再调一次。
-        /// </summary>
+        /// <summary>把一次转存记进 item，并落盘到日志（防崩溃漏清理）。</summary>
         public void NoteStored(DownloadItem item, PanKind kind, string storedId)
         {
             if (item == null || string.IsNullOrEmpty(storedId)) return;
@@ -214,10 +163,79 @@ namespace GeZi
                 SaveStoredJournal();
         }
 
-        /// <summary>
-        /// 任务终态清理入口：按目标路径找到对应条目并清理它的临时转存。
-        /// 用后即摘，避免字典常驻。
-        /// </summary>
+        /// <summary>只把转存 id 记进落盘日志（不绑 DownloadItem；续传换链等没有 item 的场景用）。</summary>
+        public void NoteStoredId(PanKind kind, string storedId)
+        {
+            if (string.IsNullOrEmpty(storedId)) return;
+            LoadStoredJournal();
+            if (_storedJournal.Add(StoredRecord(kind, storedId)))
+                SaveStoredJournal();
+        }
+
+        /// <summary>2026-12-26（A2）：取「恢复日志」里这家网盘还没清理的转存 id（一键清理中转用）。</summary>
+        public List<string> StoredIdsFor(PanKind kind)
+        {
+            LoadStoredJournal();
+            string prefix = ((int)kind).ToString() + "|";
+            var ids = new List<string>();
+            foreach (string rec in _storedJournal)
+            {
+                if (rec.StartsWith(prefix, StringComparison.Ordinal))
+                {
+                    string id = rec.Substring(prefix.Length);
+                    if (!string.IsNullOrEmpty(id) && !ids.Contains(id))
+                        ids.Add(id);
+                }
+            }
+            return ids;
+        }
+
+        /// <summary>按网盘 + id 直接清理转存副本（不依赖 dest→item 登记）。</summary>
+        public async Task CleanupStoredIdsAsync(PanKind kind, IList<string> storedIds, bool ignoreAutoClean = false)
+        {
+            if (storedIds == null || storedIds.Count == 0)
+                return;
+            var ids = new List<string>();
+            foreach (var id in storedIds)
+            {
+                if (!string.IsNullOrEmpty(id) && !ids.Contains(id))
+                    ids.Add(id);
+            }
+            if (ids.Count == 0)
+                return;
+
+            LoadStoredJournal();
+            foreach (string id in ids)
+                _storedJournal.Remove(StoredRecord(kind, id));
+            SaveStoredJournal();
+
+            if (!ignoreAutoClean && !_host.AutoClean)
+            {
+                _host.LogDetail("已保留网盘转存文件 " + ids.Count + " 个（"
+                    + PanUrlParser.DisplayNameOf(kind) + "，可在设置里关闭自动清理）");
+                return;
+            }
+
+            IPanProvider provider = _host.ResolveProvider(kind);
+            if (provider == null)
+            {
+                _host.LogDetail("临时转存清理跳过（" + PanUrlParser.DisplayNameOf(kind) + " 无可用客户端）");
+                return;
+            }
+
+            try
+            {
+                await provider.CleanupStoredAsync(ids).ConfigureAwait(true);
+                _host.LogDetail("已清理临时转存 " + ids.Count + " 项（"
+                    + PanUrlParser.DisplayNameOf(kind) + "）");
+            }
+            catch (Exception ex)
+            {
+                _host.LogDetail("临时转存清理失败（" + PanUrlParser.DisplayNameOf(kind) + "）: " + ex.Message);
+            }
+        }
+
+        /// <summary>任务终态清理入口：按目标路径找到对应条目并清理它的临时转存。</summary>
         public async Task CleanupStoredForDestAsync(string dest)
         {
             if (string.IsNullOrEmpty(dest)) return;
@@ -227,26 +245,13 @@ namespace GeZi
             await CleanupStoredForItemAsync(item).ConfigureAwait(true);
         }
 
-        /// <summary>
-        /// 任务终态清理：删掉这个任务为取链而转存的所有副本。
-        /// 失败只记日志 —— 清理是收尾工作，绝不能因此把已完成的任务标成失败。
-        /// </summary>
+        /// <summary>任务终态清理：删掉这个任务为取链而转存的所有副本。</summary>
         private async Task CleanupStoredForItemAsync(DownloadItem item)
         {
             if (item == null || item.StoredIds.Count == 0) return;
 
             // 🚨🚨 2026-11-02 修「设置里的『下载完成后自动清理转存文件』对阿里/迅雷无效」。
-            //
-            //   根因：转存清理有**两条独立路径** ——
-            //     ① CleanupTransferredAsync（夸克/UC 那条，看 _settings.AutoClean）；
-            //     ② 本方法（阿里/迅雷那条，走 provider.CleanupStoredAsync）——
-            //        **完全没检查 AutoClean**，无条件删。
-            //   用户关掉这个开关后，阿里/迅雷的转存副本照样被删，设置形同虚设。
-            //
-            //   ⚠️ 但要注意：**关掉开关不等于不清理内存记账**。
-            //     上面那两行 Clear / 落盘必须照常执行 —— 否则 item.StoredIds 会一直挂着，
-            //     下次任务终态又会被重复处理，日志里刷一堆无意义的记录。
-            //     所以判据放在**取完 ids、清完记账之后**，只跳过真正的网络删除。
+            // 根因：转存清理有**两条独立路径** ——
             var ids = item.StoredIds.ToList();
             item.StoredIds.Clear();
 
@@ -280,10 +285,7 @@ namespace GeZi
             }
         }
 
-        /// <summary>
-        /// 启动兜底：上一次运行崩溃 / 被强杀时来不及清理的转存，在登录态就绪后扫一遍删掉。
-        /// 只跑一次；必须在**至少一家网盘登录成功后**才调，否则客户端没凭证删不掉。
-        /// </summary>
+        /// <summary>启动兜底：上一次运行崩溃 / 被强杀时来不及清理的转存，在登录态就绪后扫一遍删掉。</summary>
         public async Task SweepStaleStoredAsync()
         {
             if (_storedSweepStarted) return;

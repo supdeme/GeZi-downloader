@@ -1,18 +1,4 @@
 // GeZi —— 多网盘下载器 (WPF/net48)
-// Copyright (C) 2026  GeZi Contributors
-//
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-//
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Collections.Generic;
@@ -24,7 +10,7 @@ using GeZi.Core.Support;
 
 namespace GeZi.Providers.Quark
 {
-    /// <summary>分享取链的结果（<see cref="QuarkClient.ResolveShareLinkAsync"/>）。</summary>
+    /// <summary>分享取链的结果（）。</summary>
     public sealed class ShareLinkResolution
     {
         /// <summary>直链；null = 没取到（调用方按原逻辑提示「需重新解析分享」）。</summary>
@@ -36,31 +22,14 @@ namespace GeZi.Providers.Quark
         /// <summary>本次实际使用的 share_fid_token（重解析成功时是新的那个）。</summary>
         public string Token { get; set; }
 
-        /// <summary>是否发生过「凭证过期 → 自动重解析」。第二次取链成败看 <see cref="Url"/>。</summary>
+        /// <summary>是否发生过「凭证过期 → 自动重解析」。</summary>
         public bool ReResolved { get; set; }
     }
 
-    /// <summary>
-    /// 分享取链的**编排**（2026-12-05 从 <c>MainWindow</c> 下沉到这里）。
-    ///
-    /// <para>
-    /// 为什么搬：「先试一次 → 失败就重解析（换 stoken + 新 token）→ 再用新凭据试一次」是
-    /// <b>夸克协议专有</b>的流程，写在 UI 里意味着任何非 UI 调用方（探针、将来的重试层）
-    /// 都得自己抄一遍；抄漏「按 fid 找新 token」这一步就会表现成「分享明明还能打开，程序却说已失效」。
-    /// </para>
-    ///
-    /// <para>
-    /// 🚨 行为必须与搬移前**逐字一致**：网络请求的次数/顺序/参数、失败返回 null 的语义、
-    /// 日志文案与出现顺序（通过 <c>note</c> 在原位置打出）都不变；这里**不新增**重试、
-    /// 不把 ct 传进单页/单请求（取消时延与搬移前相同），也不使用
-    /// <c>QuarkSession.DiagSink</c>（否则日志前缀会从「[详细]」变成「[网络] 夸克 …」）。
-    /// </para>
-    /// </summary>
+    /// <summary>分享取链的**编排**（2026-12-05 从 MainWindow 下沉到这里）。</summary>
     public partial class QuarkClient
     {
-        /// <summary>
-        /// 取一个分享内文件的直链，凭证过期时自动重解析一次。
-        /// </summary>
+        /// <summary>取一个分享内文件的直链，凭证过期时自动重解析一次。</summary>
         /// <param name="fid">分享内文件 fid（分享内稳定不变，重解析后仍用它定位）。</param>
         /// <param name="token">share_fid_token。</param>
         /// <param name="pwdId">分享 ID。</param>
@@ -131,11 +100,7 @@ namespace GeZi.Providers.Quark
             }
         }
 
-        /// <summary>
-        /// 重新解析分享：申请新 stoken → 从 startFid 起沿 shareRelDir 逐级进目录 →
-        /// 在最终目录里**按 fid** 找到目标文件的**新** share_fid_token。
-        /// 按 fid 匹配而不是按名字：fid 在分享内不变，比文件名可靠。
-        /// </summary>
+        /// <summary>重新解析分享：申请新 stoken → 从 startFid 起沿 shareRelDir 逐级进目录 → 在最终目录里**按 fid** 找到目标文件的**新** share_fid_token。</summary>
         /// <returns>null = 失败；否则 Item1 = 新 stoken，Item2 = 新 share_fid_token。</returns>
         private async Task<Tuple<string, string>> TryReResolveShareTokenAsync(
             string pwdId, string passcode, string startFid, string shareRelDir,
@@ -149,8 +114,6 @@ namespace GeZi.Providers.Quark
                     return null;
 
                 // ② 从进入目录开始，沿完整相对路径逐级下钻。
-                //    名字匹配做两手准备：_pathList 里存的是目录原名，而 RelDir 系列
-                //    字段是 SanitizeFileName 规范化过的，原名带非法字符时两者不同。
                 string pdirFid = string.IsNullOrEmpty(startFid) ? "0" : startFid;
                 foreach (string seg in ShareRelPath.Segments(shareRelDir))
                 {
@@ -179,12 +142,7 @@ namespace GeZi.Providers.Quark
             }
         }
 
-        /// <summary>
-        /// 在分享的一个目录里**逐页**找第一个满足条件的条目，找到即停。
-        /// 用一页一页的 <see cref="ShareDetailPageAsync"/> 而不是整目录拉完的
-        /// <see cref="ShareDetailAsync"/>：目标文件常在靠前的页，逐页找能少拉几十页
-        /// （几千项的分享整目录拉完要十几秒）。
-        /// </summary>
+        /// <summary>在分享的一个目录里**逐页**找第一个满足条件的条目，找到即停。</summary>
         private async Task<QuarkFileEntry> FindShareEntryAsync(
             string pwdId, string stoken, string pdirFid,
             Func<QuarkFileEntry, bool> pred, CancellationToken ct)

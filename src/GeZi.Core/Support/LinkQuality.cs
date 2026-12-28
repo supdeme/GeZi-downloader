@@ -1,45 +1,14 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-//
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-//
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Globalization;
 
 namespace GeZi.Core.Support
 {
-    /// <summary>
-    /// 直链质量评估。
-    /// 同一个文件从不同官方入口取回的直链，CDN 节点、签名有效期、限速策略都可能不同，
-    /// 质量差的表现为：下载中途容易 403/断流、单连接速度低。
-    /// 这里用一个纯本地的启发式打分来排序候选项：
-    /// 分数越高越优先使用。判据全部来自 URL 本身，不发额外请求、不触碰任何风控边界。
-    /// <para>
-    /// 2026-12-04（T70）：补上「剩余有效期」判据。
-    /// 之前只看 URL 里**有没有** Expires 参数（+15），不看**还剩多久**——
-    /// 一条还剩 30 秒的链和一条还剩 6 小时的链同分，于是长任务经常下载到一半 403。
-    /// Expires 是明文 Unix 时间戳，本地就能算剩余量，这是最该用的判据。
-    /// 同时新增 <see cref="HasAdequateLifetime"/>，给「入口 1 达标就收工」的快速路径加闸：
-    /// 只要有一条链快过期，就不许提前收工，必须再问其余入口拿更耐用的链。
-    /// </para>
-    /// </summary>
+    /// <summary>直链质量评估。 同一个文件从不同官方入口取回的直链，CDN 节点、签名有效期、限速策略都可能不同， 质量差的表现为：下载中途容易 403/断流、单连接速度低。</summary>
     public static class LinkQuality
     {
-        /// <summary>
-        /// 低于这个剩余有效期（秒）的直链，长任务必然中途过期。
-        /// 600 秒是「还能撑过一轮换链/重连」的下限，不是凭空的整数。
-        /// </summary>
+        /// <summary>低于这个剩余有效期（秒）的直链，长任务必然中途过期。</summary>
         public const int ShortLifetimeSeconds = 600;
 
         /// <summary>Expires 的合理区间：2000-01-01 ~ 2200-01-01，超出说明解析错了。</summary>
@@ -93,10 +62,7 @@ namespace GeZi.Core.Support
             return score;
         }
 
-        /// <summary>
-        /// 解析直链里的过期时间（Unix 秒）。没有该参数或解析不出返回 null。
-        /// 支持十进制（OSS V1 风格）、16 进制 8 位（部分 CDN）、毫秒时间戳。
-        /// </summary>
+        /// <summary>解析直链里的过期时间（Unix 秒）。</summary>
         public static long? ExpiresUnix(string url)
         {
             if (string.IsNullOrEmpty(url))
@@ -146,10 +112,7 @@ namespace GeZi.Core.Support
             return exp.Value - DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         }
 
-        /// <summary>
-        /// 有效期是否够用：没有声明过期时间视为够用（保持原行为，不因为服务端没给参数就弃链）；
-        /// 声明了但剩余不足 <see cref="ShortLifetimeSeconds"/> 则不够用。
-        /// </summary>
+        /// <summary>有效期是否够用：没有声明过期时间视为够用（保持原行为，不因为服务端没给参数就弃链）； 声明了但剩余不足 则不够用。</summary>
         public static bool HasAdequateLifetime(string url)
         {
             long? rem = RemainingSeconds(url);

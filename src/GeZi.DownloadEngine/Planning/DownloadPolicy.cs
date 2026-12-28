@@ -1,18 +1,4 @@
 // GeZi —— 多网盘下载器 (WPF/net48)
-// Copyright (C) 2026  GeZi Contributors
-//
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-//
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using GeZi.Core.Api;
@@ -20,32 +6,7 @@ using GeZi.Core.Support;
 
 namespace GeZi.DownloadEngine.Planning
 {
-    /// <summary>
-    /// 一次下载批次用到的**配置快照**（不可变）。
-    ///
-    /// <para>
-    /// 🚨 为什么要有它：这几个判据（每网盘并发、档位天花板、全局限速、慢连接下限）
-    /// 原来都直接读 <c>MainWindow._settings</c> —— 那是一个**可变**对象，18 个文件读、
-    /// 10 个文件就地改。后果有两类，都已发生过：
-    /// </para>
-    /// <list type="bullet">
-    /// <item>后台线程在 <c>ConfigureAwait(false)</c> 之后读它，可能读到「新并发 + 旧分片目录」
-    /// 这种半更新组合；</item>
-    /// <item>一批任务跑到一半用户改了设置，同一批里前后两条任务用两套值。</item>
-    /// </list>
-    ///
-    /// <para>
-    /// 快照只装**配置类**字段（只有设置页会改、下载中已被设置锁锁死）。
-    /// 凭证/身份/冷却计数（<c>Cookie</c>/<c>Who</c>/<c>XunleiRefreshFailStreak</c> …）
-    /// **绝对不能进快照**：它们在运行期被续期与切换轮换，快照会让请求 401、
-    /// 让界面显示旧账号。这条边界写在这里，是为了后来人别顺手加字段。
-    /// </para>
-    ///
-    /// <para>
-    /// ⚠️ <see cref="PartsDirsKnown"/> 构造时**深拷贝**成数组：源字段是 <c>List&lt;string&gt;</c>，
-    /// 直接存引用等于没做快照。
-    /// </para>
-    /// </summary>
+    /// <summary>一次下载批次用到的**配置快照**（不可变）。</summary>
     public sealed class DownloadPolicy
     {
         public readonly int Revision;
@@ -55,6 +16,10 @@ namespace GeZi.DownloadEngine.Planning
         public readonly int ThreadsUc;
         public readonly int ThreadsAliyun;
         public readonly int ThreadsXunlei;
+        public readonly int ThreadsC139;
+        public readonly int ThreadsPan115;
+        public readonly int ThreadsTianyi;
+        public readonly int ThreadsPikPak;
         public readonly int HddMaxConcurrency;
         public readonly int MaxTotalSpeedKb;
         public readonly int AltLinks;
@@ -68,7 +33,8 @@ namespace GeZi.DownloadEngine.Planning
             int threadsQuark, int threadsUc, int threadsAliyun, int threadsXunlei,
             int hddMaxConcurrency, int maxTotalSpeedKb, int altLinks,
             bool strictVerify, bool autoClean, string outDir, string partsRoot,
-            System.Collections.Generic.IEnumerable<string> partsDirsKnown)
+            System.Collections.Generic.IEnumerable<string> partsDirsKnown,
+            int threadsC139 = 0, int threadsPan115 = 0, int threadsTianyi = 0, int threadsPikPak = 0)
         {
             Revision = revision;
             ConcurrentTasks = concurrentTasks;
@@ -77,6 +43,10 @@ namespace GeZi.DownloadEngine.Planning
             ThreadsUc = threadsUc;
             ThreadsAliyun = threadsAliyun;
             ThreadsXunlei = threadsXunlei;
+            ThreadsC139 = threadsC139;
+            ThreadsPan115 = threadsPan115;
+            ThreadsTianyi = threadsTianyi;
+            ThreadsPikPak = threadsPikPak;
             HddMaxConcurrency = hddMaxConcurrency;
             MaxTotalSpeedKb = maxTotalSpeedKb;
             AltLinks = altLinks;
@@ -127,18 +97,15 @@ namespace GeZi.DownloadEngine.Planning
                 case PanKind.Uc: return ThreadsUc;
                 case PanKind.Aliyun: return ThreadsAliyun;
                 case PanKind.Xunlei: return ThreadsXunlei;
+                case PanKind.C139: return ThreadsC139;
+                case PanKind.Pan115: return ThreadsPan115;
+                case PanKind.Tianyi: return ThreadsTianyi;
+                case PanKind.PikPak: return ThreadsPikPak;
                 default: return ThreadsQuark;
             }
         }
 
-        /// <summary>
-        /// 某网盘的**默认**并发（不看 per-pan 覆盖）：夸克 512 / UC 256 / 阿里 64 / 迅雷 16。
-        /// <para>
-        /// 依据是各家服务端实测拐点：夸克按连接限速、加连接线性有效；UC 单 IP 7~8 MB/s，
-        /// 超 256 掉速；阿里单 IP 约 2.5~2.7 MB/s；迅雷单 IP 封 16 条，再多 503。
-        /// 最后仍叠加档位天花板 <see cref="MaxParallelFor"/>。
-        /// </para>
-        /// </summary>
+        /// <summary>某网盘的**默认**并发（不看 per-pan 覆盖）：夸克 512 / UC 256 / 阿里 64 / 迅雷 8。</summary>
         public int DefaultThreadsFor(PanKind kind)
         {
             int want;
@@ -146,7 +113,11 @@ namespace GeZi.DownloadEngine.Planning
             {
                 case PanKind.Uc: want = 256; break;
                 case PanKind.Aliyun: want = 64; break;
-                case PanKind.Xunlei: want = 16; break;
+                case PanKind.Xunlei: want = 8; break;   // 2026-12-23：16 路实测部分分片 503，默认降 8（仍可手动选 16）
+                case PanKind.C139: want = 64; break;
+                case PanKind.Pan115: want = 32; break;   // 2026-12-26：用户要求 115 默认 32 路
+                case PanKind.Tianyi: want = 32; break;
+                case PanKind.PikPak: want = 32; break;
                 default: want = 512; break; // 夸克
             }
             int cap = MaxParallelFor();
@@ -165,21 +136,13 @@ namespace GeZi.DownloadEngine.Planning
             return want;
         }
 
-        /// <summary>全场总速上限（字节/秒）。0 = 不限速（引擎把 &lt;=0 当无上限）。</summary>
+        /// <summary>全场总速上限（字节/秒）。</summary>
         public long TotalSpeedCapBytes
         {
             get { return MaxTotalSpeedKb > 0 ? (long)MaxTotalSpeedKb * 1024L : 0L; }
         }
 
-        /// <summary>
-        /// 每网盘的「慢连接」绝对下限（字节/秒）。
-        /// <para>
-        /// 夸克 16 KB/s（按连接限速，单连接 40~80 KB/s）；UC 与阿里 8 KB/s
-        /// （UC 单 IP 总带宽 7~8 MB/s、阿里 2.5~2.7 MB/s，16 KB/s 会把全部连接判成慢，
-        /// 触发重连风暴）；迅雷 16 KB/s（并发封 16，单连接 60~800 KB/s）。
-        /// 真正生效的阈值 = max(本值, 平均单连接速度 × 0.5)。
-        /// </para>
-        /// </summary>
+        /// <summary>每网盘的「慢连接」绝对下限（字节/秒）。</summary>
         public static long SlowFloorFor(PanKind kind)
         {
             switch (kind)
@@ -189,6 +152,12 @@ namespace GeZi.DownloadEngine.Planning
                 case PanKind.Aliyun:
                     return 8L * 1024;
                 case PanKind.Xunlei:
+                    return 16L * 1024;
+                case PanKind.Pan115:
+                    return 8L * 1024;    // 免费档限速量级
+                case PanKind.C139:
+                case PanKind.Tianyi:
+                case PanKind.PikPak:
                     return 16L * 1024;
                 default:
                     return 16L * 1024;   // 夸克

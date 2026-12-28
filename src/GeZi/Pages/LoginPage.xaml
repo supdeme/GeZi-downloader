@@ -1,0 +1,553 @@
+<UserControl x:Class="GeZi.LoginPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:GeZi"
+             FontFamily="{StaticResource AppFontFamily}"
+             TextOptions.TextFormattingMode="Display"
+             UseLayoutRounding="True">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,10,0"
+                                  HorizontalContentAlignment="Stretch">
+                        <!-- 2026-11-04：外边距 24 → 16,14，配合「登录页不要滚动条」。 -->
+                        <StackPanel Margin="20,18,20,14" HorizontalAlignment="Stretch">
+
+                            <TextBlock Text="登录" Style="{StaticResource PageTitleText}" Margin="0,0,0,4"/>
+                            <TextBlock Text="登录后可浏览「我的网盘」、转存分享文件；不登录也能用直链下载"
+                                       Style="{StaticResource TertiaryText}" Margin="0,0,0,16"/>
+
+                            <Border Style="{StaticResource SettingsCard}" HorizontalAlignment="Stretch" Margin="0,0,0,10">
+                                <StackPanel>
+                                    <Grid Style="{StaticResource SettingsRow}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Path Data="{StaticResource IconUser}" Stretch="Uniform"
+                                                  Width="14" Height="14" VerticalAlignment="Center"
+                                                  Stroke="{DynamicResource TextTertiaryBrush}" StrokeThickness="1.6"/>
+                                            <TextBlock Text="网盘账号" Margin="8,0,0,0"
+                                                       Style="{StaticResource CardTitleText}"
+                                                       FontSize="14" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                        <Button Grid.Column="1" Content="导出 Cookie"
+                                                Click="OnExportCookies"
+                                                Style="{StaticResource GhostButton}"
+                                                FontSize="11" Padding="8,3"
+                                                VerticalAlignment="Center"
+                                                ToolTip="把选中的账号凭证打成一个 zip（按网盘分文件夹）"/>
+                                    </Grid>
+                                    <TextBlock Style="{StaticResource TertiaryText}" FontSize="11"
+                                               TextWrapping="Wrap" Margin="0,0,0,14"
+                                               Text="八家可同时登录。登录失败可以重试，或点「登录账号」换一种方式。凭证只加密存在本机，不外传。"/>
+
+                                    <!-- 2026-12-20：四家扩八家（新增移动云盘/115网盘/天翼/PikPak）。
+                                         一行塞八张卡会把每张压到没法看，改成两行×4：
+                                         第一行保留原四家，第二行放新四家；卡片样式/间距完全沿用第一行。 -->
+                                    <StackPanel>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+
+                                        <!-- ① 夸克 -->
+                                        <Border Grid.Column="0" Style="{StaticResource PanCard}" Margin="0,0,8,0">
+                                            <StackPanel>
+                                                <Grid>
+                                                    <TextBlock Text="夸克网盘" FontSize="12" FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                                    <TextBlock x:Name="QuarkPanStatusText" Text="未登录"
+                                                               HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                               FontSize="11.5" FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource TextTertiaryBrush}"/>
+                                                </Grid>
+                                                <TextBlock x:Name="QuarkPanHintText" Text="扫码或内嵌登录"
+                                                           FontSize="11" Margin="0,4,0,0"
+                                                           LineHeight="15" LineStackingStrategy="BlockLineHeight"
+                                                           TextWrapping="Wrap"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                                <Button Content="账号列表"
+                                                        Click="OnOpenAccounts" Tag="Quark"
+                                                        Style="{StaticResource SecondaryButton}"
+                                                        FontSize="11" Padding="8,4" Margin="0,6,0,0"
+                                                        HorizontalAlignment="Stretch"
+                                                        ToolTip="查看已登录的账号，切换或移除"/>
+                                                <Grid Margin="0,6,0,0">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <!-- 2026-11-02（用户拍板）：扫码登录 + 内嵌登录**合并**为「登录账号」。
+                                                         点它弹一个小菜单，二选一：
+                                                           · 扫码登录 · 手机 App 扫一扫
+                                                           · 内嵌登录 · 在软件里打开网页
+                                                         空出来的位置改放「注册账号」。 -->
+                                                    <Button Grid.Column="0" Content="登录账号"
+                                                            Click="OnQuarkLoginMenu"
+                                                            Style="{StaticResource SecondaryButton}"
+                                                            FontSize="11" Padding="6,4"
+                                                            HorizontalAlignment="Stretch"
+                                                            ToolTip="选择登录方式：扫码 / 内嵌网页"/>
+                                                    <!-- 隐藏的锚点按钮：保留 QuarkWebLoginBtn 这个 x:Name，
+                                                         因为代码里 OnQuarkWebLogin 直接引用它做「加载态」。
+                                                         Visibility=Collapsed 不影响程序化调用。 -->
+                                                    <Button Grid.Column="1" x:Name="QuarkWebLoginBtn"
+                                                            Click="OnQuarkWebLogin"
+                                                            Visibility="Collapsed"
+                                                            Content="内嵌登录"/>
+                                                    <Button Grid.Column="1" Content="注册账号"
+                                                            Click="OnQuarkRegisterMenu"
+                                                            Style="{StaticResource GhostButton}"
+                                                            FontSize="11" Margin="6,0,0,0"
+                                                            VerticalAlignment="Center"
+                                                            ToolTip="没有夸克账号？可以在这里注册"/>
+                                                </Grid>
+                                            </StackPanel>
+                                        </Border>
+
+                                        <!-- ② UC -->
+                                        <Border Grid.Column="1" Style="{StaticResource PanCardDivider}" Margin="0,0,8,0">
+                                            <StackPanel>
+                                                <Grid>
+                                                    <TextBlock Text="UC 网盘" FontSize="12" FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                                    <TextBlock x:Name="UcPanStatusText" Text="未登录"
+                                                               HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                               FontSize="11.5" FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource TextTertiaryBrush}"/>
+                                                </Grid>
+                                                <TextBlock x:Name="UcPanHintText" Text="内嵌登录或粘贴 Cookie"
+                                                           FontSize="11" Margin="0,4,0,0"
+                                                           LineHeight="15" LineStackingStrategy="BlockLineHeight"
+                                                           TextWrapping="Wrap"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                                <Button Content="账号列表"
+                                                        Click="OnOpenAccounts" Tag="Uc"
+                                                        Style="{StaticResource SecondaryButton}"
+                                                        FontSize="11" Padding="8,4" Margin="0,6,0,0"
+                                                        HorizontalAlignment="Stretch"
+                                                        ToolTip="查看已登录的账号，切换或移除"/>
+                                                <Grid Margin="0,6,0,0">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Button Grid.Column="0" x:Name="UcWebLoginBtn" Content="登录账号"
+                                                            Click="OnUcWebLogin"
+                                                            Style="{StaticResource SecondaryButton}"
+                                                            FontSize="11" Padding="6,4"
+                                                            HorizontalAlignment="Stretch"
+                                                            ToolTip="在软件内打开 UC 登录页"/>
+                                                    <!-- 2026-11-02（用户拍板）：删除「手动粘贴」——
+                                                         普通用户不会用，且内嵌登录已覆盖导入 Cookie 的能力。
+                                                         位置改放「注册账号」。 -->
+                                                    <Button Grid.Column="1" Content="注册账号"
+                                                            Click="OnPanRegisterMenu" Tag="Uc"
+                                                            Style="{StaticResource GhostButton}"
+                                                            FontSize="11" Margin="6,0,0,0"
+                                                            VerticalAlignment="Center"/>
+                                                </Grid>
+                                            </StackPanel>
+                                        </Border>
+
+                                        <!-- ③ 阿里云盘 -->
+                                        <Border Grid.Column="2" Style="{StaticResource PanCardDivider}" Margin="0,0,8,0">
+                                            <StackPanel>
+                                                <Grid>
+                                                    <TextBlock Text="阿里云盘" FontSize="12" FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                                    <TextBlock x:Name="AliyunPanStatusText" Text="未登录"
+                                                               HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                               FontSize="11.5" FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource TextTertiaryBrush}"/>
+                                                </Grid>
+                                                <TextBlock x:Name="AliyunPanHintText" Text="内嵌登录或粘贴令牌"
+                                                           FontSize="11" Margin="0,4,0,0"
+                                                           LineHeight="15" LineStackingStrategy="BlockLineHeight"
+                                                           TextWrapping="Wrap"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                                <Button Content="账号列表"
+                                                        Click="OnOpenAccounts" Tag="Aliyun"
+                                                        Style="{StaticResource SecondaryButton}"
+                                                        FontSize="11" Padding="8,4" Margin="0,6,0,0"
+                                                        HorizontalAlignment="Stretch"
+                                                        ToolTip="查看已登录的账号，切换或移除"/>
+                                                <Grid Margin="0,6,0,0">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Button Grid.Column="0" x:Name="AliyunWebLoginBtn" Content="登录账号"
+                                                            Click="OnAliyunWebLogin"
+                                                            Style="{StaticResource SecondaryButton}"
+                                                            FontSize="11" Padding="6,4"
+                                                            HorizontalAlignment="Stretch"
+                                                            ToolTip="在软件内打开阿里云盘登录页"/>
+                                                    <!-- 2026-11-02（用户拍板）：删除「手动粘贴」——
+                                                         普通用户不会用，且内嵌登录已覆盖导入 Cookie 的能力。
+                                                         位置改放「注册账号」。 -->
+                                                    <Button Grid.Column="1" Content="注册账号"
+                                                            Click="OnPanRegisterMenu" Tag="Aliyun"
+                                                            Style="{StaticResource GhostButton}"
+                                                            FontSize="11" Margin="6,0,0,0"
+                                                            VerticalAlignment="Center"/>
+                                                </Grid>
+                                            </StackPanel>
+                                        </Border>
+
+                                        <!-- ④ 迅雷云盘 -->
+                                        <Border Grid.Column="3" Style="{StaticResource PanCardDivider}">
+                                            <StackPanel>
+                                                <Grid>
+                                                    <TextBlock Text="迅雷云盘" FontSize="12" FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                                    <TextBlock x:Name="XunleiPanStatusText" Text="未登录"
+                                                               HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                               FontSize="11.5" FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource TextTertiaryBrush}"/>
+                                                </Grid>
+                                                <TextBlock x:Name="XunleiPanHintText" Text="内嵌登录或粘贴令牌"
+                                                           FontSize="11" Margin="0,4,0,0"
+                                                           LineHeight="15" LineStackingStrategy="BlockLineHeight"
+                                                           TextWrapping="Wrap"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                                <Button Content="账号列表"
+                                                        Click="OnOpenAccounts" Tag="Xunlei"
+                                                        Style="{StaticResource SecondaryButton}"
+                                                        FontSize="11" Padding="8,4" Margin="0,6,0,0"
+                                                        HorizontalAlignment="Stretch"
+                                                        ToolTip="查看已登录的账号，切换或移除"/>
+                                                <Grid Margin="0,6,0,0">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <!-- 2026-12-22（用户）：迅雷也做成登录方式菜单（短信登录 / 内嵌登录）。 -->
+                                                    <Button Grid.Column="0" x:Name="XunleiWebLoginBtn" Content="登录账号"
+                                                            Click="OnXunleiLoginMenu"
+                                                            Style="{StaticResource SecondaryButton}"
+                                                            FontSize="11" Padding="6,4"
+                                                            HorizontalAlignment="Stretch"
+                                                            ToolTip="选择登录方式：短信登录 / 内嵌网页"/>
+                                                    <!-- 2026-11-02（用户拍板）：删除「手动粘贴」——
+                                                         普通用户不会用，且内嵌登录已覆盖导入 Cookie 的能力。
+                                                         位置改放「注册账号」。 -->
+                                                     <Button Grid.Column="1" Content="注册账号"
+                                                             Click="OnPanRegisterMenu" Tag="Xunlei"
+                                                             Style="{StaticResource GhostButton}"
+                                                             FontSize="11" Margin="6,0,0,0"
+                                                             VerticalAlignment="Center"/>
+                                                 </Grid>
+                                             </StackPanel>
+                                         </Border>
+                                     </Grid>
+
+                                     <!-- 第二行：新四家（2026-12-20）。结构与第一行逐控件对齐：
+                                          状态字 / 提示字 / 账号列表(Tag=枚举名) / 登录 / 注册(Tag=枚举名)。
+                                          行首卡用 PanCard，其余用 PanCardDivider（带左分隔线）；
+                                          顶部 10px 是与第一行的行距。 -->
+                                     <!-- 2026-12-22（用户）：两行卡之间没有线分隔，看着难受 → 加一条 1px 横线，上下各 10px。 -->
+                                     <Border Height="1" Margin="0,10,0,0"
+                                             Background="{DynamicResource BorderBrushSoft}"/>
+                                     <Grid Margin="0,10,0,0">
+                                         <Grid.ColumnDefinitions>
+                                             <ColumnDefinition Width="*"/>
+                                             <ColumnDefinition Width="*"/>
+                                             <ColumnDefinition Width="*"/>
+                                             <ColumnDefinition Width="*"/>
+                                         </Grid.ColumnDefinitions>
+
+                                         <!-- ⑤ 移动云盘 -->
+                                         <Border Grid.Column="0" Style="{StaticResource PanCard}" Margin="0,0,8,0">
+                                             <StackPanel>
+                                                 <Grid>
+                                                     <TextBlock Text="移动云盘" FontSize="12" FontWeight="SemiBold"
+                                                                Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                                     <TextBlock x:Name="C139PanStatusText" Text="未登录"
+                                                                HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                                FontSize="11.5" FontWeight="SemiBold"
+                                                                Foreground="{DynamicResource TextTertiaryBrush}"/>
+                                                 </Grid>
+                                                 <TextBlock x:Name="C139PanHintText" Text="内嵌登录或粘贴 Cookie"
+                                                            FontSize="11" Margin="0,4,0,0"
+                                                            LineHeight="15" LineStackingStrategy="BlockLineHeight"
+                                                            TextWrapping="Wrap"
+                                                            Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                                 <Button Content="账号列表"
+                                                         Click="OnOpenAccounts" Tag="C139"
+                                                         Style="{StaticResource SecondaryButton}"
+                                                         FontSize="11" Padding="8,4" Margin="0,6,0,0"
+                                                         HorizontalAlignment="Stretch"
+                                                         ToolTip="查看已登录的账号，切换或移除"/>
+                                                 <Grid Margin="0,6,0,0">
+                                                     <Grid.ColumnDefinitions>
+                                                         <ColumnDefinition Width="*"/>
+                                                         <ColumnDefinition Width="*"/>
+                                                     </Grid.ColumnDefinitions>
+                                                     <Button Grid.Column="0" x:Name="C139WebLoginBtn" Content="登录账号"
+                                                             Click="OnC139WebLogin"
+                                                             Style="{StaticResource SecondaryButton}"
+                                                             FontSize="11" Padding="6,4"
+                                                             HorizontalAlignment="Stretch"
+                                                             ToolTip="在软件内打开移动云盘登录页"/>
+                                                     <Button Grid.Column="1" Content="注册账号"
+                                                             Click="OnPanRegisterMenu" Tag="C139"
+                                                             Style="{StaticResource GhostButton}"
+                                                             FontSize="11" Margin="6,0,0,0"
+                                                             VerticalAlignment="Center"/>
+                                                 </Grid>
+                                             </StackPanel>
+                                         </Border>
+
+                                         <!-- ⑥ 115网盘 -->
+                                         <Border Grid.Column="1" Style="{StaticResource PanCardDivider}" Margin="0,0,8,0">
+                                             <StackPanel>
+                                                 <Grid>
+                                                     <TextBlock Text="115网盘" FontSize="12" FontWeight="SemiBold"
+                                                                Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                                     <TextBlock x:Name="Pan115PanStatusText" Text="未登录"
+                                                                HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                                FontSize="11.5" FontWeight="SemiBold"
+                                                                Foreground="{DynamicResource TextTertiaryBrush}"/>
+                                                 </Grid>
+                                                 <TextBlock x:Name="Pan115PanHintText" Text="网页登录 · Cookie 自动保存"
+                                                            FontSize="11" Margin="0,4,0,0"
+                                                            LineHeight="15" LineStackingStrategy="BlockLineHeight"
+                                                            TextWrapping="Wrap"
+                                                            Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                                 <Button Content="账号列表"
+                                                         Click="OnOpenAccounts" Tag="Pan115"
+                                                         Style="{StaticResource SecondaryButton}"
+                                                         FontSize="11" Padding="8,4" Margin="0,6,0,0"
+                                                         HorizontalAlignment="Stretch"
+                                                         ToolTip="查看已登录的账号，切换或移除"/>
+                                                 <Grid Margin="0,6,0,0">
+                                                     <Grid.ColumnDefinitions>
+                                                         <ColumnDefinition Width="*"/>
+                                                         <ColumnDefinition Width="*"/>
+                                                     </Grid.ColumnDefinitions>
+                                                     <!-- 2026-12-22（用户）：像夸克一样点「登录账号」弹登录方式菜单（密码登录 / 内嵌登录）。 -->
+                                                     <Button Grid.Column="0" x:Name="Pan115PasswordBtn" Content="登录账号"
+                                                             Click="OnPan115LoginMenu"
+                                                             Style="{StaticResource SecondaryButton}"
+                                                             FontSize="11" Padding="6,4"
+                                                             HorizontalAlignment="Stretch"
+                                                             ToolTip="打开 115 官网登录，登录成功后自动填入 Cookie"/>
+                                                     <Button Grid.Column="1" Content="注册账号"
+                                                             Click="OnPanRegisterMenu" Tag="Pan115"
+                                                             Style="{StaticResource GhostButton}"
+                                                             FontSize="11" Margin="6,0,0,0"
+                                                             VerticalAlignment="Center"/>
+                                                 </Grid>
+                                             </StackPanel>
+                                         </Border>
+
+                                         <!-- ⑦ 天翼云盘 -->
+                                         <Border Grid.Column="2" Style="{StaticResource PanCardDivider}" Margin="0,0,8,0">
+                                             <StackPanel>
+                                                 <Grid>
+                                                     <TextBlock Text="天翼云盘" FontSize="12" FontWeight="SemiBold"
+                                                                Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                                     <TextBlock x:Name="TianyiPanStatusText" Text="未登录"
+                                                                HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                                FontSize="11.5" FontWeight="SemiBold"
+                                                                Foreground="{DynamicResource TextTertiaryBrush}"/>
+                                                 </Grid>
+                                                 <TextBlock x:Name="TianyiPanHintText" Text="内嵌登录或粘贴 Cookie"
+                                                            FontSize="11" Margin="0,4,0,0"
+                                                            LineHeight="15" LineStackingStrategy="BlockLineHeight"
+                                                            TextWrapping="Wrap"
+                                                            Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                                 <Button Content="账号列表"
+                                                         Click="OnOpenAccounts" Tag="Tianyi"
+                                                         Style="{StaticResource SecondaryButton}"
+                                                         FontSize="11" Padding="8,4" Margin="0,6,0,0"
+                                                         HorizontalAlignment="Stretch"
+                                                         ToolTip="查看已登录的账号，切换或移除"/>
+                                                 <Grid Margin="0,6,0,0">
+                                                     <Grid.ColumnDefinitions>
+                                                         <ColumnDefinition Width="*"/>
+                                                         <ColumnDefinition Width="*"/>
+                                                     </Grid.ColumnDefinitions>
+                                                     <Button Grid.Column="0" x:Name="TianyiWebLoginBtn" Content="登录账号"
+                                                             Click="OnTianyiWebLogin"
+                                                             Style="{StaticResource SecondaryButton}"
+                                                             FontSize="11" Padding="6,4"
+                                                             HorizontalAlignment="Stretch"
+                                                             ToolTip="在软件内打开天翼云盘登录页"/>
+                                                     <Button Grid.Column="1" Content="注册账号"
+                                                             Click="OnPanRegisterMenu" Tag="Tianyi"
+                                                             Style="{StaticResource GhostButton}"
+                                                             FontSize="11" Margin="6,0,0,0"
+                                                             VerticalAlignment="Center"/>
+                                                 </Grid>
+                                             </StackPanel>
+                                         </Border>
+
+                                         <!-- ⑧ PikPak -->
+                                         <Border Grid.Column="3" Style="{StaticResource PanCardDivider}">
+                                             <StackPanel>
+                                                 <Grid>
+                                                     <TextBlock Text="PikPak" FontSize="12" FontWeight="SemiBold"
+                                                                Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                                     <TextBlock x:Name="PikPakPanStatusText" Text="未登录"
+                                                                HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                                FontSize="11.5" FontWeight="SemiBold"
+                                                                Foreground="{DynamicResource TextTertiaryBrush}"/>
+                                                 </Grid>
+                                                 <TextBlock x:Name="PikPakPanHintText" Text="账号密码登录（境外接口）"
+                                                            FontSize="11" Margin="0,4,0,0"
+                                                            LineHeight="15" LineStackingStrategy="BlockLineHeight"
+                                                            TextWrapping="Wrap"
+                                                            Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                                 <Button Content="账号列表"
+                                                         Click="OnOpenAccounts" Tag="PikPak"
+                                                         Style="{StaticResource SecondaryButton}"
+                                                         FontSize="11" Padding="8,4" Margin="0,6,0,0"
+                                                         HorizontalAlignment="Stretch"
+                                                         ToolTip="查看已登录的账号，切换或移除"/>
+                                                 <Grid Margin="0,6,0,0">
+                                                     <Grid.ColumnDefinitions>
+                                                         <ColumnDefinition Width="*"/>
+                                                         <ColumnDefinition Width="*"/>
+                                                     </Grid.ColumnDefinitions>
+                                                     <!-- 2026-12-22（用户）：像夸克一样点「登录账号」弹登录方式菜单（密码登录 / 内嵌登录）。 -->
+                                                     <Button Grid.Column="0" x:Name="PikPakPasswordBtn" Content="登录账号"
+                                                             Click="OnPikPakLoginMenu"
+                                                             Style="{StaticResource SecondaryButton}"
+                                                             FontSize="11" Padding="6,4"
+                                                             HorizontalAlignment="Stretch"
+                                                             ToolTip="选择登录方式：密码登录 / 内嵌网页"/>
+                                                     <Button Grid.Column="1" Content="注册账号"
+                                                             Click="OnPanRegisterMenu" Tag="PikPak"
+                                                             Style="{StaticResource GhostButton}"
+                                                             FontSize="11" Margin="6,0,0,0"
+                                                             VerticalAlignment="Center"/>
+                                                 </Grid>
+                                             </StackPanel>
+                                         </Border>
+                                     </Grid>
+                                     </StackPanel>
+
+                                    <!-- 🚨🚨 2026-11-02（用户拍板）：**删除「手动粘贴」入口**。
+                                         普通用户不会用 F12 复制 Cookie，内嵌登录已经覆盖了导入能力。
+
+                                         ⚠️⚠️ 但这里**不能把整块删掉**！原因：
+                                           UcCookieBox / AliyunTokenBox / XunleiTokenBox 这三个输入框
+                                           是**凭证的实际存储载体** ——
+                                             · LoadSettingsToUi  (Settings.cs:342-350) 把配置写进它们
+                                             · SaveSettings      (Settings.cs:469-486) 从它们读回配置
+                                             · 内嵌登录成功后也把捕获到的 Cookie/令牌写进它们
+                                             · 迅雷令牌续期后同样回填 (Account.cs:2012)
+                                           删掉控件 = 配置读写断链 = 登录态全丢。
+                                         ⇒ 正确做法：保留控件、整块**永久隐藏**（IsHitTestVisible=False
+                                           + Height=0 + Collapsed），用户看不到，代码照常读写。
+                                         ⚠️ 若将来要彻底移除，必须先改掉上面四处读写点。 -->
+                                    <StackPanel x:Name="PanPasteRow" Visibility="Collapsed"
+                                                Height="0" IsHitTestVisible="False" Margin="0">
+                                        <TextBlock x:Name="PanPasteLabel" FontSize="12" FontWeight="SemiBold"
+                                                   Margin="0,0,0,6"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <StackPanel x:Name="QuarkPastePanel" Visibility="Collapsed">
+                                            <TextBlock Style="{StaticResource TertiaryText}" FontSize="11"
+                                                       TextWrapping="Wrap" Margin="0,0,0,6"
+                                                       Text="登录 pan.quark.cn → F12 → Application → Cookies → 复制整串（__pus 与 __puus 都要有）"/>
+                                        </StackPanel>
+                                        <StackPanel x:Name="UcPastePanel" Visibility="Collapsed">
+                                            <TextBox x:Name="UcCookieBox" Style="{StaticResource AppTextBox}"
+                                                     LostFocus="OnSettingChanged" KeyDown="OnSettingKeyDown"
+                                                     ToolTip="登录 drive.uc.cn 后按 F12 → Application → Cookies → 复制整串（含 __pus 与 __puus）"/>
+                                            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                                <Button x:Name="UcVerifyBtn" Content="验证并登录"
+                                                        Click="OnUcVerifyLogin"
+                                                        Style="{StaticResource PrimaryButton}"
+                                                        FontSize="11" Padding="12,5"/>
+                                                <TextBlock x:Name="UcRuntimeStatusText" FontSize="11"
+                                                           Margin="10,0,0,0" VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource TextTertiaryBrush}"/>
+                                            </StackPanel>
+                                        </StackPanel>
+                                        <StackPanel x:Name="AliyunPastePanel" Visibility="Collapsed">
+                                            <TextBox x:Name="AliyunTokenBox" Style="{StaticResource AppTextBox}"
+                                                     LostFocus="OnSettingChanged" KeyDown="OnSettingKeyDown"
+                                                     ToolTip="登录 aliyundrive.com 后从 localStorage 取 refresh_token"/>
+                                            <Button x:Name="AliyunVerifyBtn" Content="验证并登录"
+                                                    Click="OnAliyunVerifyLogin"
+                                                    Style="{StaticResource PrimaryButton}"
+                                                    FontSize="11" Padding="12,5" Margin="0,8,0,0"
+                                                    HorizontalAlignment="Left"/>
+                                        </StackPanel>
+                                        <StackPanel x:Name="XunleiPastePanel" Visibility="Collapsed">
+                                            <TextBox x:Name="XunleiTokenBox" Style="{StaticResource AppTextBox}"
+                                                     LostFocus="OnSettingChanged" KeyDown="OnSettingKeyDown"
+                                                     ToolTip="粘贴迅雷云盘的 Bearer 令牌"/>
+                                            <Button x:Name="XunleiVerifyBtn" Content="验证并登录"
+                                                    Click="OnXunleiVerifyLogin"
+                                                    Style="{StaticResource PrimaryButton}"
+                                                    FontSize="11" Padding="12,5" Margin="0,8,0,0"
+                                                    HorizontalAlignment="Left"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- 当前状态（四家网盘各自的登录/容量，2026-11-01 重建）
+                                 每行由 C# 的 BuildPanStateRow() 动态生成，这里只放容器。 -->
+                            <Border Style="{StaticResource SettingsCard}" HorizontalAlignment="Stretch" Margin="0,0,0,10">
+                                <StackPanel>
+                                    <Grid Margin="0,0,0,10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Path Data="{StaticResource IconActivity}" Stretch="Uniform"
+                                                  Width="14" Height="14" VerticalAlignment="Center"
+                                                  Stroke="{DynamicResource TextTertiaryBrush}" StrokeThickness="1.6"/>
+                                            <TextBlock Text="当前状态" Margin="8,0,0,0"
+                                                       Style="{StaticResource CardTitleText}"
+                                                       FontSize="14" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                        <!-- 刷新中的转圈提示（RefreshPanStateList 控制可见性） -->
+                                        <StackPanel x:Name="PanStateBusySpinner" Grid.Column="1"
+                                                    Orientation="Horizontal" Visibility="Collapsed"
+                                                    VerticalAlignment="Center">
+                                            <Path x:Name="PanStateBusySpin" Data="{StaticResource IconRefreshStroke}"
+                                                  Stretch="Uniform" Width="12" Height="12"
+                                                  Stroke="{DynamicResource TextTertiaryBrush}" StrokeThickness="1.8"
+                                                  RenderTransformOrigin="0.5,0.5">
+                                                <Path.RenderTransform>
+                                                    <RotateTransform Angle="0"/>
+                                                </Path.RenderTransform>
+                                            </Path>
+                                            <TextBlock x:Name="PanStateBusyHint" Text="刷新中…"
+                                                       FontSize="11" Margin="6,0,0,0"
+                                                       VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource TextTertiaryBrush}"/>
+                                        </StackPanel>
+                                    </Grid>
+                                    <!-- 2026-12-26（用户：「改成左右各四个」+「中间加竖线」+「左边应该是夸克 UC 阿里 迅雷」）：
+                                         3 列 Grid：左列 4 家 / 竖线 / 右列 4 家；行列定义在 RefreshPanStateList 里动态建。 -->
+                                    <Grid x:Name="PanStateList"/>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- 未完成任务入口已**移走**（2026-11-01 用户要求）：
+                                 它原来在这里（登录页），位置是错的。
+                                 现在在任务页的过滤行最右侧（「全部/进行中/失败/已完成」那一行），
+                                 见 TaskFilterCountText 旁边的 PendingEntryBtn。
+                                 ⚠️ 别再加回来 —— 两个同名 x:Name 会编译不过。 -->
+
+                            <!-- 🚨 2026-11-01（用户拍板）：删除「导入 Cookie」整块卡片。
+                                 理由：内嵌登录流程里已经包含导入 Cookie 的能力，
+                                 这里再放一份是重复入口。
+                                 ⚠️ 同步删除了 C# 侧的 CookieImportBox / ImportCookieBtn /
+                                    ImportCookieFileBtn 三个控件的全部引用（MainWindow.Account.cs）。
+                                 阿里/迅雷的「手动粘贴」通栏在四张网盘卡下方，**不受影响**。 -->
+
+                            <!-- 2026-12-22（用户）：登录页底部「小贴士」静态卡删除（占一屏高度）。 -->
+                        </StackPanel>
+                    </ScrollViewer>
+</UserControl>

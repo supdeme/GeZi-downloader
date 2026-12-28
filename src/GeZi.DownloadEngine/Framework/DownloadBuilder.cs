@@ -60,11 +60,6 @@ public class DownloadBuilder
         return WithDirectory(folder.FullName);
     }
 
-    public DownloadBuilder WithFileName(string name)
-    {
-        this.filename = name;
-        return this;
-    }
 
     public DownloadBuilder WithConfiguration(DownloadConfiguration configuration)
     {

@@ -1,15 +1,4 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Globalization;
@@ -19,29 +8,7 @@ using System.Windows.Media;
 
 namespace GeZi
 {
-    /// <summary>
-    /// 按**文件扩展名**挑图标与颜色。
-    ///
-    /// 用户反馈原话：
-    ///   「我发现除了有文件夹的图标其他文件都是第二个图标，不应该图片是图片的图标
-    ///     pdf 是 pdf 的图标，等等各类型文件各类文件都是他们该有的图标吗为什么都是这一个」
-    ///
-    /// 原来文件列表里**所有**非目录项都用同一个 <c>IconFile</c>（一张折角纸），
-    /// 视频、图片、压缩包、PDF 长得一模一样 —— 一屏文件根本扫不出哪个是哪个。
-    /// 这里按扩展名分成十来类，每类一个**不同轮廓**的图标 + 一个**不同色系**，
-    /// 与资源管理器 / VS Code 的习惯一致（16px 下纯靠形状很难分辨 PDF 和 Word，
-    /// 所以形状和颜色一起用）。
-    ///
-    /// 用法（XAML）：
-    /// <code>
-    /// Data="{Binding Name, Converter={StaticResource FileTypeIcon}}"
-    /// Stroke="{Binding Name, Converter={StaticResource FileTypeIcon}, ConverterParameter=brush}"
-    /// </code>
-    /// 代码里也可以直接调 <see cref="GeometryFor"/> / <see cref="BrushFor"/>。
-    ///
-    /// ⚠️ 颜色一律取主题画刷（`TryFindResource`），**不要写死十六进制**，
-    ///    否则深色模式下列表里会冒出一片刺眼的浅色图标。
-    /// </summary>
+    /// <summary>按**文件扩展名**挑图标与颜色。</summary>
     public sealed class FileTypeIconConverter : IValueConverter
     {
         /// <summary>文件类型。图标键 = "IconFile" + 这个名字。</summary>
@@ -90,7 +57,7 @@ namespace GeZi
         }
 
 
-        /// <summary>按文件名（只看扩展名）取图标几何。取不到时回退到通用文件图标。</summary>
+        /// <summary>按文件名（只看扩展名）取图标几何。</summary>
         public static Geometry GeometryFor(string fileName)
         {
             string key = "IconFile" + KindSuffix(fileName);
@@ -105,11 +72,7 @@ namespace GeZi
             return TryRes<Brush>(BrushKeyFor(fileName), null) ?? TryRes<Brush>("TextTertiaryBrush", null);
         }
 
-        /// <summary>
-        /// 按文件名取**主题画刷的键**（如 "SuccessBrush"）。
-        /// 代码里优先用这个 + <c>SetResourceReference</c>，比直接拿 Brush 对象更稳：
-        /// 换主题时 Brushes.xaml 会被整份重建，握在手里的旧 Brush 实例不一定跟着变。
-        /// </summary>
+        /// <summary>按文件名取**主题画刷的键**（如 "SuccessBrush"）。</summary>
         public static string BrushKeyFor(string fileName)
         {
             return BrushKeyOf(KindOf(fileName));
@@ -190,10 +153,6 @@ namespace GeZi
             if (ext.Length == 0) return Kind.Generic;
 
             // 🚨 分卷压缩包：`文明.7z.001` / `文明.7z.002` / `包.zip.003` …
-            //   扩展名是**纯 3 位数字**。原来只把 "001" 写死在压缩包分支里，
-            //   于是 `.002` 之后的分卷全都掉进「通用文件」图标（用户截图反馈
-            //   「文明.7z.002 的图标是灰的，和 .001 不一样」）。
-            //   这里统一按「3 位数字 = 分卷」处理，不管序号是几。
             if (IsVolumeNumber(ext)) return Kind.Archive;
 
             switch (ext)
@@ -206,8 +165,6 @@ namespace GeZi
                     return Kind.Image;
 
                 // 视频
-                // ⚠️ "ts" 同时是 TypeScript 和 MPEG-TS 的扩展名，这里判给**视频**：
-                //    下载器里 .ts 基本都是 HLS 切片，TypeScript 源码几乎不会出现。
                 case "mp4": case "mkv": case "avi": case "mov": case "wmv":
                 case "flv": case "rmvb": case "rm": case "ts": case "m2ts":
                 case "mts": case "webm": case "m4v": case "mpg": case "mpeg":
@@ -226,8 +183,6 @@ namespace GeZi
                     return Kind.Pdf;
 
                 // 压缩包
-                // ⚠️ "001"~"999" 这类分卷序号不在这里 —— 见上面的 IsVolumeNumber，
-                //    它们已经被提前判成 Archive 了。
                 case "zip": case "rar": case "7z": case "tar": case "gz":
                 case "tgz": case "bz2": case "xz": case "zst": case "lz4":
                 case "cab": case "arj": case "lzh": case "z": case "lz":
@@ -274,9 +229,8 @@ namespace GeZi
                 case "fon": case "fnt": case "ttc":
                     return Kind.Font;
 
-                // 数据 / 数据库
                 // ⚠️ "mdf" 属于光盘镜像那一类（Media Descriptor File），这里不能再列一次，
-                //    C# 的 switch 出现重复 case 标签会直接编译失败。
+                // C# 的 switch 出现重复 case 标签会直接编译失败。
                 case "db": case "sqlite": case "sqlite3": case "mdb": case "accdb":
                 case "dbf": case "sql": case "ldf": case "parquet": case "ndf":
                     return Kind.Database;
@@ -353,10 +307,7 @@ namespace GeZi
             }
         }
 
-        /// <summary>
-        /// 取扩展名（小写、不含点）。故意不用 <c>Path.GetExtension</c>：
-        /// 网盘文件名可能带 `\`、`:` 等非法字符，走文件系统 API 不划算。
-        /// </summary>
+        /// <summary>取扩展名（小写、不含点）。</summary>
         private static string ExtensionOf(string fileName)
         {
             if (string.IsNullOrEmpty(fileName)) return "";
@@ -369,14 +320,7 @@ namespace GeZi
             return ext.ToLowerInvariant();
         }
 
-        /// <summary>
-        /// 扩展名是不是「分卷序号」——纯 3 位数字（001 / 002 / 999）。
-        /// <para>
-        /// 只认 3 位：分卷约定就是 3 位补零，而 1~2 位纯数字扩展名在真实文件里
-        /// 几乎不会出现（认了反而会把奇怪的东西当压缩包）。4 位以上（如 .0001）
-        /// 也有工具在用，但那已经不常见，宁可退回通用图标。
-        /// </para>
-        /// </summary>
+        /// <summary>扩展名是不是「分卷序号」——纯 3 位数字（001 / 002 / 999）。</summary>
         private static bool IsVolumeNumber(string ext)
         {
             if (ext == null || ext.Length != 3) return false;

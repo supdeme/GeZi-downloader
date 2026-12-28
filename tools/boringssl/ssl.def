@@ -1,0 +1,18 @@
+LIBRARY ssl
+EXPORTS
+    SSL_CTX_free
+    SSL_CTX_load_verify_locations
+    SSL_CTX_new
+    SSL_CTX_set_default_verify_paths
+    SSL_CTX_set_verify
+    SSL_connect
+    SSL_free
+    SSL_get_error
+    SSL_get_verify_result
+    SSL_new
+    SSL_read
+    SSL_set1_host
+    SSL_set_bio
+    SSL_set_tlsext_host_name
+    SSL_write
+    TLS_client_method

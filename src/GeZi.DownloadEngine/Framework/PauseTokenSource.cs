@@ -19,9 +19,6 @@ public class PauseTokenSource
     public void Resume()
     {
         // we need to do this in a standard compare-exchange loop:
-        // grab the current value, do the compare exchange assuming that value,
-        // and if the value actually changed between the time we grabbed it
-        // and the time we did the compare-exchange, repeat.
         while (true)
         {
             var tcs = tcsPaused;

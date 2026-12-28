@@ -1,7 +1,7 @@
-﻿<!--
+<!--
     ScrollBar.xaml —— 重写滚动条模板
     ============================================================
-    规格要求：6px 宽圆角细条，默认半透明浅色，悬停加深。
+    规格要求：默认 5px 宽圆角细条，鼠标移到滚动条上时放大到 8px 并加深。
     默认 WPF 滚动条又粗又带箭头按钮，与整体设计格格不入，所以整套重写。
 
     ⚠️ 只有垂直方向：全项目的 ScrollViewer 都把水平滚动条设为
@@ -20,7 +20,7 @@
                 <ControlTemplate TargetType="Thumb">
                     <Border x:Name="ThumbBorder"
                             Background="{DynamicResource ScrollThumbBrush}"
-                            CornerRadius="3"/>
+                            CornerRadius="4"/>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="ThumbBorder" Property="Background"
@@ -49,8 +49,8 @@
                         <!-- 轨道本身完全透明，只有滑块可见 —— 视觉最轻 -->
                         <Track x:Name="PART_Track" IsDirectionReversed="True">
                             <Track.Thumb>
-                                <Thumb Style="{StaticResource ScrollThumbStyle}"
-                                       Width="6" HorizontalAlignment="Center"/>
+                                <Thumb x:Name="ThumbEl" Style="{StaticResource ScrollThumbStyle}"
+                                       Width="5" HorizontalAlignment="Center"/>
                             </Track.Thumb>
                             <!-- 上下翻页区域也透明，点击空白即可翻页 -->
                             <Track.IncreaseRepeatButton>
@@ -63,6 +63,29 @@
                             </Track.DecreaseRepeatButton>
                         </Track>
                     </Grid>
+                    <ControlTemplate.Triggers>
+                        <!-- 鼠标移到滚动条上：滑块从 5px 放大到 8px（大厂滚动条的悬停反馈） -->
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Trigger.EnterActions>
+                                <BeginStoryboard>
+                                    <Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="ThumbEl"
+                                                         Storyboard.TargetProperty="Width"
+                                                         To="8" Duration="0:0:0.12"/>
+                                    </Storyboard>
+                                </BeginStoryboard>
+                            </Trigger.EnterActions>
+                            <Trigger.ExitActions>
+                                <BeginStoryboard>
+                                    <Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="ThumbEl"
+                                                         Storyboard.TargetProperty="Width"
+                                                         To="5" Duration="0:0:0.12"/>
+                                    </Storyboard>
+                                </BeginStoryboard>
+                            </Trigger.ExitActions>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>

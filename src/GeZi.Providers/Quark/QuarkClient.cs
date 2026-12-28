@@ -1,15 +1,4 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Collections.Generic;
@@ -28,22 +17,13 @@ using GeZi.Providers.Shared;
 
 namespace GeZi.Providers.Quark
 {
-    /// <summary>
-    /// 夸克网页端公开接口客户端，等价于原 Python 核心里 QuarkClient 类的移植。
-    /// Cookie 手动维护（与 Python 一样整串下发、按 Set-Cookie 增量合并），
-    /// 不依赖 CookieContainer 的域名匹配，避免跨域 Cookie 丢失。
-    /// JSON 用框架自带的 JavaScriptSerializer（零外部依赖，可离线编译）。
-    /// </summary>
+    /// <summary>夸克网页端公开接口客户端，等价于原 Python 核心里 QuarkClient 类的移植。</summary>
     public partial class QuarkClient : IDisposable
     {
         private readonly QuarkSession _session;
         private string _accountSig;
 
         // 🚨 2026-12-04（优化）：Random 在 .NET Framework 里**不是线程安全的**。
-        //    同一个客户端实例会被多个批次并发使用（4 批 × 每批多分片），
-        //    并发 Next() 会破坏内部状态，之后可能持续返回 0 —— 而 __dt 是反爬参数，
-        //    恒为 0 反而更像机器流量（正是最不该出现的样子）。
-        //    改成每线程一个实例，种子用 Guid 保证同一毫秒内启动的线程不共享序列。
         [ThreadStatic] private static Random _rng;
 
         private static Random Rng
@@ -60,26 +40,18 @@ namespace GeZi.Providers.Quark
             }
         }
 
-        /// <summary>
-        /// 这个客户端服务的网盘。
-        /// <para>
-        /// 夸克与 UC **是同一套 ucpro 后端**（接口路径、返回结构、错误码全部一致），
-        /// 差别只有三处：域名、<c>pr</c> 参数、以及 UA/Referer/Origin 请求头。
-        /// 所以这里用 Kind 一次性切换，而不是复制一份 UcClient —— 复制出来的那份
-        /// 迟早会和这边跑偏（节流、鉴权重试、错误码映射都要维护两遍）。
-        /// </para>
-        /// </summary>
+        /// <summary>这个客户端服务的网盘。 夸克与 UC **是同一套 ucpro 后端**（接口路径、返回结构、错误码全部一致）， 差别只有三处：域名、pr 参数、以及 UA/Referer/Origin 请求头。</summary>
         public PanKind Kind { get { return _kind; } }
 
         private readonly PanKind _kind;
 
-        /// <summary>API 根地址：夸克 <c>drive-pc.quark.cn</c>，UC <c>pc-api.uc.cn</c>。</summary>
+        /// <summary>API 根地址：夸克 drive-pc.quark.cn，UC pc-api.uc.cn。</summary>
         private readonly string _apiBase;
 
-        /// <summary>ucpro 协议的 <c>pr</c> 参数：夸克 <c>ucpro</c>，UC <c>UCBrowser</c>。</summary>
+        /// <summary>ucpro 协议的 pr 参数：夸克 ucpro，UC UCBrowser。</summary>
         private readonly string _pr;
 
-        /// <summary>账号信息地址：夸克 <c>pan.quark.cn/account/info</c>，UC <c>drive.uc.cn/account/info</c>。</summary>
+        /// <summary>账号信息地址：夸克 pan.quark.cn/account/info，UC drive.uc.cn/account/info。</summary>
         private readonly string _accountUrl;
 
         public QuarkClient(string cookie)
@@ -104,21 +76,10 @@ namespace GeZi.Providers.Quark
         /// <summary>实时汇总的 Cookie 串（含服务端 Set-Cookie 更新后的最新值）。</summary>
         public string CookieStr => _session.BuildCookieString();
 
-        /// <summary>
-        /// 最近一次 <see cref="ValidateAsync"/> / <see cref="KeepAliveAsync"/> 的统一结论。
-        /// <para>
-        /// 上层**只应该**用这个属性决定"要不要让用户重新登录"：
-        /// <see cref="PanLoginState.NeedsRelogin"/> 为 false 时（网络/风控/未知），
-        /// 保留凭证稍后重试即可，弹"请重新扫码"只会让用户白扫一次。
-        /// </para>
-        /// </summary>
+        /// <summary>最近一次 / 的统一结论。</summary>
         public PanLoginState LoginState { get; private set; } = PanLoginState.Unknown("尚未校验登录态");
 
-        /// <summary>
-        /// 这个实例是否带着登录态。判据与 UC 一致：Cookie 里有非空的
-        /// <c>__pus</c> 或 <c>__puus</c>。只带游客 Cookie 的分享实例为 false。
-        /// <para>仅供 <see cref="PanLoginGuard"/> 判定"转存/列目录会不会注定 401"。</para>
-        /// </summary>
+        /// <summary>这个实例是否带着登录态。</summary>
         public bool HasLoginCredential
         {
             get
@@ -134,10 +95,7 @@ namespace GeZi.Providers.Quark
         }
 
         /// <summary>转存/列目录/删除前的统一挡板：游客实例直接给出明确错误，不发注定 401 的请求。</summary>
-        /// <summary>
-        /// 诊断日志出口（宿主在启动时接到详细日志）。默认 null = 不产生任何输出。
-        /// 只用于「值一次真机响应就能定论」的字段/键名探测，不写业务数据。
-        /// </summary>
+        /// <summary>诊断日志出口（宿主在启动时接到详细日志）。</summary>
         public static Action<string> Diag;
 
         private void RequireLogin(string operation)
@@ -145,17 +103,7 @@ namespace GeZi.Providers.Quark
             PanLoginGuard.RequireLogin(_kind, HasLoginCredential, operation);
         }
 
-        /// <summary>
-        /// 取链接口的查询参数：以 <see cref="PanClientProfile"/> 里的客户端档案为底
-        /// （pr / fr / sys / ve），再叠加本入口的差异化参数（entry / fr 变体 / uc_param_str）。
-        ///
-        /// <para>
-        /// 🚨 2026-11-05：原来只带 pr/fr/uc_param_str，缺 <c>sys=win32</c> 与 <c>ve=</c>。
-        /// refs/LinkSwift 与 refs/YunX 两家都带这两个参数 —— 它们是服务端识别
-        /// 「官方 PC 客户端」的一部分。缺版本号的请求更容易被降级成游客/网页身份，
-        /// UC 对非会员账号的视频就会下发「请使用 UC 浏览器播放」的引导流。
-        /// </para>
-        /// </summary>
+        /// <summary>取链接口的查询参数：以 里的客户端档案为底 （pr / fr / sys / ve），再叠加本入口的差异化参数（entry / fr 变体 / uc_param_str）。</summary>
         private IDictionary<string, string> DownloadQuery(params string[] extra)
         {
             var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -169,28 +117,7 @@ namespace GeZi.Providers.Quark
             return d;
         }
 
-        // ---------------- 底层请求 ----------------
-
-        private Timer _keepAliveTimer;
-        private readonly object _keepAliveLock = new object();
-
-        /// <summary>上次尝试续期 <c>__puus</c> 的时刻（UTC），用于按 90 分钟节流。</summary>
-        private DateTime _lastPuusRefreshAt = DateTime.MinValue;
-
-        /// <summary>
-        /// 续期互斥闸门：同一时刻只允许一个 <c>/1/clouddrive/config</c> 在飞。
-        /// 401 风暴时其余调用方只等结果、不重复发请求（见 <see cref="RefreshPuusAsync"/>）。
-        /// </summary>
-        private readonly SemaphoreSlim _puusRefreshGate = new SemaphoreSlim(1, 1);
-
-        /// <summary>最近一次续期是否成功。等闸门的调用方直接复用它，不再单独发请求。</summary>
-        private volatile bool _lastPuusRefreshOk;
-
-        /// <summary>
-        /// 对外请求入口：在底层请求之上增加了 401/412 鉴权重试与重新校验。
-        /// 遇到鉴权类状态码时，先做一次快速登录态校验；若 Cookie 仍有效则退避重试，
-        /// 避免偶发风控/抖动导致的假性失效被误判为登录过期。
-        /// </summary>
+        /// <summary>对外请求入口：在底层请求之上增加了 401/412 鉴权重试与重新校验。</summary>
         private async Task<object> RequestAsync(HttpMethod method, string url,
             IDictionary<string, string> query = null, object body = null, int timeoutSeconds = 30,
             CancellationToken cancel = default(CancellationToken))
@@ -212,8 +139,6 @@ namespace GeZi.Providers.Quark
                     await Task.Delay(2000 + Rng.Next(0, 2000)).ConfigureAwait(false);
 
                     // 401/412 最常见的真实原因是 __puus 到期（约 3 小时）。
-                    // 先静默续期一次：能续上就直接重试，用户完全无感；
-                    // 续不上再判失效，避免"用了两小时突然要求重新登录"。
                     await RefreshPuusAsync().ConfigureAwait(false);
 
                     bool stillValid = await QuickValidateAsync().ConfigureAwait(false);
@@ -231,9 +156,7 @@ namespace GeZi.Providers.Quark
             }
         }
 
-        /// <summary>
-        /// 这条请求是否必须走自建 OpenSSL 通道。
-        /// </summary>
+        /// <summary>这条请求是否必须走自建 OpenSSL 通道。</summary>
         /// <remarks>
         /// UC 的 <c>pc-api.uc.cn</c> 前置 ALB 按 TLS ClientHello 指纹过滤：同一份有效 Cookie，
         /// 用 OpenSSL 发 HTTP 200 正常返回，用 .NET 的 SChannel 发则一律被 RST
@@ -264,8 +187,6 @@ namespace GeZi.Providers.Quark
             try
             {
                 // 节流 + 对 5xx/408/429 指数退避，和 HttpClient 通道同一套语义
-                // （见 QuarkSession.SendWithRetryAsync 的重载说明）。
-                // OpenSslTls 是同步阻塞实现，放到线程池上跑，别卡 UI 线程。
                 resp = await _session.SendWithRetryAsync(
                     ct => Task.Run(() => OpenSslTls.Send(
                         uri.Host, method.Method, uri.PathAndQuery, headers, json,
@@ -305,10 +226,7 @@ namespace GeZi.Providers.Quark
                     throw new QuarkApiException(hint, null, null, resp.StatusCode);
 
                 // 🚨🚨 2026-11-01（用户报「UC 网盘无法正常获取文件目录」）：
-                // 原来这里把**解析异常**吞掉，只抛出「HTTP 200: {响应体前200字符}」——
                 // 于是服务端明明返回 200 + code:0（成功），界面却报"加载目录失败"，
-                // 而且响应体被截断，完全看不出真因。
-                // 现在把解析异常的**类型与消息**一并带上，才能定位是长度/数值溢出还是字符问题。
                 string snippet = resp.Body ?? "";
                 if (snippet.Length > 200)
                     snippet = snippet.Substring(0, 200);
@@ -341,10 +259,6 @@ namespace GeZi.Providers.Quark
             }
 
             // 2026-12-04：调用方的 ct 与内部超时**合流**。
-            // 续传取链那条路本来就带着 45 秒预算，但 GetDownloadAsync 以前没有 ct 参数，
-            // 预算形同虚设：夸克会话的 HttpClient 是 Timeout.InfiniteTimeSpan，
-            // 只剩每个请求 30 秒 + 3 个入口 + 每入口 3 次重试 —— 单条任务最坏要等几分钟，
-            // 界面一直「正在续传」。合流之后调用方的预算才真正生效。
             using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds)))
             using (var linked = CancellationTokenSource.CreateLinkedTokenSource(cts.Token, cancel))
             {
@@ -391,8 +305,6 @@ namespace GeZi.Providers.Quark
                 catch (OperationCanceledException)
                 {
                     // 🚨 只报路径，不报完整 URL：部分接口把 stoken / pwd_id 放在查询串里，
-                    // 而这句会进运行日志（用户会导出诊断包发出来）。
-                    // 2026-12-04：调用方撤销（续传 45 秒预算 / 用户终止）与单请求超时分开报，
                     // 否则日志里全是「请求超时(30s)」，看不出其实是上层已经放弃这条。
                     if (cancel.IsCancellationRequested)
                         throw new QuarkApiException("请求已取消（上层超时或终止）: " + SafeUrlPath(url));
@@ -405,10 +317,7 @@ namespace GeZi.Providers.Quark
             }
         }
 
-        /// <summary>
-        /// 只保留 <c>scheme://host/path</c>，丢掉查询串 —— 查询串里可能有
-        /// <c>stoken</c> / <c>pwd_id</c> 这类凭据，不能写进日志。
-        /// </summary>
+        /// <summary>只保留 scheme://host/path，丢掉查询串 —— 查询串里可能有 stoken / pwd_id 这类凭据，不能写进日志。</summary>
         private static string SafeUrlPath(string url)
         {
             if (string.IsNullOrEmpty(url))
@@ -468,11 +377,7 @@ namespace GeZi.Providers.Quark
             throw new QuarkApiException("[" + what + "] 接口返回异常");
         }
 
-        /// <summary>
-        /// 判断一条接口消息是否为「网盘容量不足」。
-        /// 对齐 Python 版 `_is_capacity_error`（匹配「容量」/「capacity」），
-        /// 并额外补上夸克实际会返回的英文表述 —— 只匹配中文会漏掉一批。
-        /// </summary>
+        /// <summary>判断一条接口消息是否为「网盘容量不足」。</summary>
         public static bool IsCapacityMessage(string msg)
         {
             if (string.IsNullOrEmpty(msg))
@@ -485,16 +390,11 @@ namespace GeZi.Providers.Quark
                 || m.Contains("space limit");
         }
 
-        /// <summary>
-        /// 夸克转存相关的容量不足业务码。取值为常见已知码 + 兜底文本判定，
-        /// 宁可漏判（退化为普通报错）也不误判（把网络错误当容量问题去降级）。
-        /// </summary>
+        /// <summary>夸克转存相关的容量不足业务码。</summary>
         private static bool IsCapacityCode(object code)
         {
             long c = AsLong(code);
             // 一律引用常量类，别在这里写裸数字（见 QuarkErrorCode 的说明）：
-            //   23017 / 23018 = 转存接口**同步响应**里的空间不足族；
-            //   32003         = 转存任务**异步轮询结果**里的容量不足码。
             return c == QuarkErrorCode.ShareSaveCapacityInsufficient
                 || c == QuarkErrorCode.ShareSaveCapacityInsufficientAlt
                 || c == QuarkErrorCode.CapacityInsufficient;
@@ -502,14 +402,10 @@ namespace GeZi.Providers.Quark
 
         // ---------------- 账号 ----------------
 
-        /// <summary>
-        /// 账号头像 URL。**探测**出来的（见 <see cref="PickAvatarUrl"/>），取不到为 null。
-        /// </summary>
+        /// <summary>账号头像 URL。**探测**出来的（见 ），取不到为 null。</summary>
         public string AvatarUrl { get; private set; }
 
-        /// <summary>
-        /// 外部（OpenSSL 桥）拿到头像地址后回填。
-        /// </summary>
+        /// <summary>外部（OpenSSL 桥）拿到头像地址后回填。</summary>
         /// <remarks>
         /// `account/info` 挂在 `pan.quark.cn`，**.NET 连不上**（WAF 按
         /// ClientHello 指纹过滤），所以 <see cref="ValidateAsync"/> 永远走不到解析分支，
@@ -520,9 +416,7 @@ namespace GeZi.Providers.Quark
             if (!string.IsNullOrEmpty(url)) AvatarUrl = url;
         }
 
-        /// <summary>
-        /// 从 account/info 的返回里挑头像地址。
-        /// </summary>
+        /// <summary>从 account/info 的返回里挑头像地址。</summary>
         /// <remarks>
         /// ⚠️ 夸克没有公开这个字段名 —— 实测（用真实账号请求 `account/info`）
         /// 字段叫 **`avatarUri`**，形如 `http://image.quark.cn/o/uop/...`。
@@ -574,6 +468,26 @@ namespace GeZi.Providers.Quark
         {
             LoginState = PanLoginState.Unknown("正在校验登录态");
 
+            // 2026-12-26（issue #65）：UC 与登录窗 UcDriveClient.ValidateCookieAsync 用同一判据——
+            // __pus + __puus 都在即已登录，网络只补昵称、不否决凭证。
+            // 旧版这里走 account/info + ListDir 网络校验，UC 网页域接口/风控一失败就判未登录，
+            // 于是登录窗说「登录成功」、主界面却显示「凭证已保存，未登录」，反复要求重新登录。
+            if (_kind == PanKind.Uc)
+            {
+                if (!UcDriveClient.LooksLikeCompleteUcCookie(CookieStr))
+                {
+                    LoginState = PanLoginState.Expired("Cookie 不完整：需要同时包含非空的 "
+                        + UcConstants.CookiePus + " 与 " + UcConstants.CookiePuus + "。");
+                    return (false, "UC Cookie 不完整");
+                }
+                string ucNick = null;
+                try { ucNick = await TryAccountInfoAsync().ConfigureAwait(false); }
+                catch { /* 昵称拿不到不影响登录判定 */ }
+                if (string.IsNullOrEmpty(ucNick)) ucNick = "UC网盘用户";
+                LoginState = PanLoginState.Ok(ucNick);
+                return (true, ucNick);
+            }
+
             // 第一轮：直接用当前 Cookie 问账号信息
             var first = await TryAccountInfoAsync().ConfigureAwait(false);
             if (first != null)
@@ -583,8 +497,6 @@ namespace GeZi.Providers.Quark
             }
 
             // 第二轮：账号信息失败很可能是 __puus 到期 —— 先尝试静默刷新再问一次。
-            // 这一步能把「登录成功几小时后重启就提示未登录」的情况直接救回来，
-            // 不需要用户重新扫码/重新登录。
             if (await RefreshPuusAsync().ConfigureAwait(false))
             {
                 var second = await TryAccountInfoAsync().ConfigureAwait(false);
@@ -615,10 +527,7 @@ namespace GeZi.Providers.Quark
             }
         }
 
-        /// <summary>
-        /// 问一次 <c>account/info</c>，成功返回昵称（可能为 null 表示"已登录但没昵称"），
-        /// 失败返回 null。抽出来是为了让 <see cref="ValidateAsync"/> 能「刷新前/刷新后」各问一次。
-        /// </summary>
+        /// <summary>问一次 account/info，成功返回昵称（可能为 null 表示"已登录但没昵称"）， 失败返回 null。</summary>
         private async Task<string> TryAccountInfoAsync()
         {
             try
@@ -761,12 +670,7 @@ namespace GeZi.Providers.Quark
         /// <summary>一次向接口要多少条。与原循环里写死的 50 一致。</summary>
         private const int DirPageSize = 50;
 
-        /// <summary>
-        /// 取分享目录的**一页**（page 从 1 开始）。
-        /// <see cref="ShareDetailAsync"/> 是"从第 1 页循环到第 200 页、
-        /// 把整个目录攒完再返回"—— 一个几千项的分享点进去要等十几秒（用户实测反馈
-        /// 「一开始点击加载会很卡顿」）。这个只取一页，由上层按需一页页地取。
-        /// </summary>
+        /// <summary>取分享目录的**一页**（page 从 1 开始）。</summary>
         public async Task<DirPage> ShareDetailPageAsync(string pwdId, string stoken,
             string pdirFid, int page, CancellationToken cancel = default(CancellationToken))
         {
@@ -794,7 +698,7 @@ namespace GeZi.Providers.Quark
             return one;
         }
 
-        /// <summary>取自己网盘目录的一页（对应 <see cref="ListDirAsync"/> 的第 page 页）。</summary>
+        /// <summary>取自己网盘目录的一页（对应 的第 page 页）。</summary>
         public async Task<DirPage> ListDirPageAsync(string pdirFid, int page)
         {
             RequireLogin("读取网盘目录");
@@ -822,10 +726,7 @@ namespace GeZi.Providers.Quark
             return one;
         }
 
-        /// <summary>
-        /// 这一页之后还有没有：空页肯定没有；接口给了 _total 就按它判
-        /// （已取条数 + 本页条数 是否达到总数）；没给 _total 时退化成"整页取满就当还有"。
-        /// </summary>
+        /// <summary>这一页之后还有没有：空页肯定没有；接口给了 _total 就按它判 （已取条数 + 本页条数 是否达到总数）；没给 _total 时退化成"整页取满就当还有"。</summary>
         private static bool PageHasMore(long total, int page, int added)
         {
             if (added <= 0) return false;
@@ -861,10 +762,7 @@ namespace GeZi.Providers.Quark
             return taskId;
         }
 
-        /// <param name="ct">
-        /// 可选取消令牌。转存确认最长要轮询 300 秒，用户点了「终止入队」
-        /// 应当能立刻停下，而不是干等完 —— 这个 token 由上层（MainWindow 的入队流程）传入。
-        /// </param>
+        /// <param name="ct">可选取消令牌。转存确认最长要轮询 300 秒，用户点了「终止入队」 应当能立刻停下，而不是干等完 —— 这个 token 由上层（MainWindow 的入队流程）传入。</param>
         public async Task<object> QueryTaskAsync(string taskId, int timeoutSeconds = 300,
             CancellationToken ct = default(CancellationToken))
         {
@@ -892,12 +790,6 @@ namespace GeZi.Providers.Quark
 
                 // 终态失败检测。
                 // 转存任务可能因「网盘容量不足」(业务码 32003) 等原因以失败收场，
-                // 不能傻等满 timeoutSeconds 才报"转存任务超时"—— 那样用户要干等很久。
-                // 一旦识别到失败终态就立即抛出，上层（SaveAndGetItemsAsync / 更新流程）
-                // 据此降级为免转存或如实提示。
-                // 判据（保守，绝不误判正常轮询）：
-                //   · failed_code 非零 = 任务明确失败；
-                //   · status 为负 = 失败（0=排队 1=进行中 2=成功，负数即失败）。
                 long failedCode = AsLong(Get(data, "failed_code"));
                 if (failedCode != 0 || status < 0)
                 {
@@ -916,8 +808,6 @@ namespace GeZi.Providers.Quark
 
                 retry++;
                 // 退避：转存小文件常常一轮就完成，原来固定等 600ms 太保守
-                // （用户实测「点下载要等 5~6 秒」，这里每次白等 0.6 秒是其中一环）。
-                // 150/250/400/600/900 起步，之后封顶 1500ms —— 小任务更快，也不会打爆接口。
                 int[] backoff = { 0, 150, 250, 400, 600, 900 };
                 int waitMs = retry < backoff.Length ? backoff[retry] : 1500;
                 await Task.Delay(TimeSpan.FromMilliseconds(waitMs), ct).ConfigureAwait(false);
@@ -1014,287 +904,6 @@ namespace GeZi.Providers.Quark
             if (string.IsNullOrEmpty(fid))
                 throw new QuarkApiException("创建文件夹失败: 未返回目录ID");
             return fid;
-        }
-
-        /// <summary>
-        /// 取我的网盘直链。
-        /// 策略：把所有官方入口都问一遍（而不是"第一个能用就用"），
-        /// 再把候选用 <see cref="LinkQuality"/> 打分，挑质量最好的一组返回。
-        /// 多入口的意义：不同入口返回的直链对应不同 CDN 节点与签名，
-        /// 择优能明显减少下载中途 403/断流。
-        /// 只在"全部入口都失败"时才抛异常，单个入口失败不影响整体。
-        /// </summary>
-        /// <summary>
-        /// 取我的网盘直链。
-        /// </summary>
-        /// <param name="fids">文件 fid。</param>
-        /// <param name="collectAll">
-        /// true = 把所有入口的结果合并返回（按 host 去重），用于「多 CDN 节点分摊」。
-        /// 默认 false 保持原行为：入口 1 达标就收工。
-        /// <para>
-        /// 为什么要这个：夸克每个 CDN 域名后面挂着 8 台服务器（实测
-        /// dl-pc-zb 是 180.97.232.x，dl-pc-sz 是 140.249.111.x，两段完全不同），
-        /// 但 WinHTTP 对同一个域名只用一个 IP。只走一个入口 = 8 条连接全压在
-        /// 同一台机器上，额度被单机卡死；把不同入口拿到的不同域名一起用，
-        /// 才谈得上「多节点叠加」。
-        /// </para>
-        /// </param>
-        public async Task<List<DownloadLink>> GetDownloadAsync(IList<string> fids, bool collectAll = false,
-            CancellationToken cancel = default(CancellationToken))
-        {
-            // T19：未登录/游客直接挡掉 —— 发一个注定失败的请求只会得到 401，
-            // 上层还得从 401 反推「其实没登录」，不如在这里就说清楚。
-            RequireLogin("获取自有文件直链");
-            if (collectAll) return await GetDownloadCollectAllAsync(fids, cancel).ConfigureAwait(false);
-
-            var attempts = new[]
-            {
-                // 入口 1：PC 客户端入口（常规最优）
-                DownloadQuery("uc_param_str", ""),
-                // 入口 2：网页端入口（CDN 选择策略可能不同）
-                DownloadQuery("uc_param_str", "", "entry", "ft"),
-                // 入口 3：移动端入口（部分网络下反而更稳）
-                DownloadQuery("uc_param_str", "", "fr", "android"),
-            };
-
-            object lastRes = null;
-            string lastErr = null;
-            List<DownloadLink> best = null;
-
-            for (int ai = 0; ai < attempts.Length; ai++)
-            {
-                var q = attempts[ai];
-                try
-                {
-                    var res = await RequestAsync(HttpMethod.Post,
-                        _apiBase + "/1/clouddrive/file/download", q,
-                        new { fids = fids }, 30, cancel).ConfigureAwait(false);
-                    Check(res, "获取直链");
-                    var list = ParseDownloadData(Get(AsDict(res), "data"));
-                    if (IsUsable(list))
-                    {
-                        lastRes = res;   // 留作兜底
-                        if (best == null || TotalScore(list) > TotalScore(best))
-                            best = list;
-
-                        // 快速路径：入口 1 质量已达标就收工，不再问其余入口
-                        // （collectAll 时不能提前收工，否则拿不到其他域名的候选）
-                        //
-                        // 2026-12-04（T70）：加 FreshEnough 闸。
-                        // 只看分数会漏掉「分数够但快过期」的链：一条还剩 40 秒的链
-                        // https+auth_key 就 130 分，照样触发收工，长任务几十秒后 403。
-                        // 现在只要有一条链剩余有效期不足 10 分钟，就必须再问入口 2/3 拿更耐用的。
-                        if (!collectAll && ai == 0 && AvgScore(list) >= FastPathScore && FreshEnough(list))
-                            return list;
-                    }
-                    else
-                    {
-                        lastRes = res;
-                    }
-                }
-                catch (QuarkApiException ex)
-                {
-                    lastErr = ex.Message;
-                }
-            }
-
-            if (best != null)
-                return best;
-            if (lastRes != null)
-                return ParseDownloadData(Get(AsDict(lastRes), "data"));
-            throw new QuarkApiException(lastErr ?? "获取直链失败");
-        }
-
-        public async Task<List<DownloadLink>> GetDownloadCollectAllAsync(IList<string> fids,
-            CancellationToken cancel = default(CancellationToken))
-        {
-            var all = new List<DownloadLink>();
-            var seenHost = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var attempts = new[]
-            {
-                DownloadQuery("uc_param_str", ""),
-                DownloadQuery("uc_param_str", "", "entry", "ft"),
-                DownloadQuery("uc_param_str", "", "fr", "android"),
-            };
-            object lastRes = null;
-            string lastErr = null;
-            foreach (var q in attempts)
-            {
-                try
-                {
-                    var res = await RequestAsync(HttpMethod.Post,
-                        _apiBase + "/1/clouddrive/file/download", q,
-                        new { fids = fids }, 30, cancel).ConfigureAwait(false);
-                    Check(res, "获取直链");
-                    lastRes = res;
-                    var list = ParseDownloadData(Get(AsDict(res), "data"));
-                    if (list == null) continue;
-                    foreach (var l in list)
-                    {
-                        if (string.IsNullOrEmpty(l.DownloadUrl)) continue;
-                        string host;
-                        try { host = new Uri(l.DownloadUrl).Host; } catch { continue; }
-                        if (!seenHost.Add(host)) continue;   // 同域名只留第一个
-                        all.Add(l);
-                    }
-                }
-                catch (QuarkApiException ex) { lastErr = ex.Message; }
-            }
-            if (all.Count > 0) return all;
-            if (lastRes != null) return ParseDownloadData(Get(AsDict(lastRes), "data"));
-            throw new QuarkApiException(lastErr ?? "获取直链失败");
-        }
-
-        public async Task<List<DownloadLink>> GetShareDownloadAsync(IList<string> fids, IList<string> tokens,
-            string pwdId, string stoken, CancellationToken cancel = default(CancellationToken))
-        {
-            var attempts = new[]
-            {
-                DownloadQuery("entry", "ft"),
-                DownloadQuery("uc_param_str", ""),
-                DownloadQuery("uc_param_str", "", "fr", "android"),
-            };
-
-            object lastRes = null;
-            string lastErr = null;
-            List<DownloadLink> best = null;
-
-            for (int ai = 0; ai < attempts.Length; ai++)
-            {
-                var q = attempts[ai];
-                try
-                {
-                    var res = await RequestAsync(HttpMethod.Post,
-                        _apiBase + "/1/clouddrive/file/download", q,
-                        new { fids = fids, fids_token = tokens, pwd_id = pwdId, stoken = stoken },
-                        cancel: cancel).ConfigureAwait(false);
-                    Check(res, "获取分享直链");
-                    var list = ParseDownloadData(Get(AsDict(res), "data"));
-                    if (IsUsable(list))
-                    {
-                        lastRes = res;
-                        if (best == null || TotalScore(list) > TotalScore(best))
-                            best = list;
-
-                        // 快速路径：入口 1 质量已达标就收工，不再问其余入口
-                        // 2026-12-04（T70）：同上，快过期的链不许触发收工。
-                        if (ai == 0 && AvgScore(list) >= FastPathScore && FreshEnough(list))
-                            return list;
-                    }
-                    else
-                    {
-                        lastRes = res;
-                    }
-                }
-                catch (QuarkApiException ex)
-                {
-                    lastErr = ex.Message;
-                }
-            }
-
-            if (best != null)
-                return best;
-            if (lastRes != null)
-                return ParseDownloadData(Get(AsDict(lastRes), "data"));
-            throw new QuarkApiException(lastErr ?? "获取分享直链失败");
-        }
-
-        /// <summary>
-        /// 入口 1 快速路径的质量门槛：平均分达到它就采用，不再问其余入口。
-        /// 130 ≈ https(100) + 至少一种签名参数(30)。
-        /// 绝大多数情况下入口 1 就够了，这样单文件取链从 3 次请求压到 1 次
-        /// —— 这正是 YunX 手机版「不到一秒拿到直链」的机制。
-        /// 达不到才补问入口 2/3 择优，保留原来「减少下载中途 403/断流」的收益。
-        /// <para>
-        /// 2026-12-04（T70）：门槛本身不动，另加 <see cref="FreshEnough"/> 闸。
-        /// 分数够但快过期的链会漏过这个门槛，所以生命周期要单独判一次。
-        /// </para>
-        /// </summary>
-        private const int FastPathScore = 130;
-
-        /// <summary>一组直链的平均质量分，用于判断是否已达标（总分在多文件时不可比）。</summary>
-        private static double AvgScore(List<DownloadLink> list)
-        {
-            if (list == null || list.Count == 0)
-                return -1;
-            return (double)TotalScore(list) / list.Count;
-        }
-
-        /// <summary>一组直链的总质量分（各条之和），用于在多个入口结果间择优。</summary>
-        private static long TotalScore(List<DownloadLink> list)
-        {
-            long sum = 0;
-            if (list == null)
-                return sum;
-            foreach (var l in list)
-            {
-                int s = LinkQuality.Score(l?.DownloadUrl);
-                sum += s < 0 ? 0 : s;
-            }
-            return sum;
-        }
-
-        /// <summary>
-        /// 整组直链的有效期是否都够用。任一条快过期就不能走快速路径——
-        /// 多问两个入口的代价只是一次请求，用一条快过期的链换来中途 403 才是真浪费。
-        /// </summary>
-        private static bool FreshEnough(List<DownloadLink> list)
-        {
-            if (list == null || list.Count == 0)
-                return false;
-            foreach (var l in list)
-            {
-                if (!LinkQuality.HasAdequateLifetime(l != null ? l.DownloadUrl : null))
-                    return false;
-            }
-            return true;
-        }
-
-        /// <summary>判断一批直链结果是否"可用"：至少有一条带非空 URL 且长度合理。</summary>
-        private static bool IsUsable(List<DownloadLink> list)
-        {
-            if (list == null || list.Count == 0)
-                return false;
-            foreach (var l in list)
-            {
-                if (!string.IsNullOrEmpty(l.DownloadUrl) && l.DownloadUrl.Length > 20)
-                    return true;
-            }
-            return false;
-        }
-
-        private static List<DownloadLink> ParseDownloadData(object data)
-        {
-            var result = new List<DownloadLink>();
-            var arr = AsArray(data);
-            if (arr != null)
-            {
-                foreach (var it in arr)
-                    result.Add(NormalizeDownload(it));
-            }
-            else
-            {
-                var d = AsDict(data);
-                if (d != null)
-                {
-                    var list = AsArray(Get(d, "list"));
-                    if (list != null)
-                    {
-                        foreach (var it in list)
-                            result.Add(NormalizeDownload(it));
-                    }
-                    else
-                    {
-                        var files = AsArray(Get(d, "files"));
-                        if (files != null)
-                            foreach (var it in files)
-                                result.Add(NormalizeDownload(it));
-                        else
-                            result.Add(NormalizeDownload(d));
-                    }
-                }
-            }
-            return result;
         }
 
         // ---------------- 删除 / 回收站 / 分享 ----------------
@@ -1451,343 +1060,6 @@ namespace GeZi.Providers.Quark
                 return string.Equals(s, "true", StringComparison.OrdinalIgnoreCase);
             }
             return AsLong(o) != 0;
-        }
-
-        // ---------------- 会话保活 ----------------
-
-        /// <summary>
-        /// 登录态保活：低频访问一个轻量接口，让服务端保持会话活跃，
-        /// 避免长时间闲置后 Cookie 被回收导致下次操作直接失败。
-        /// 由调用方按较长周期（如 5-10 分钟）触发，不要高频调用。
-        /// </summary>
-        public async Task<bool> KeepAliveAsync()
-        {
-            try
-            {
-                await ListDirAsync("0", 1).ConfigureAwait(false);
-                // 保活顺便做**预防性续期**：__puus 约 3 小时到期，这里按 90 分钟
-                // 主动换一次新的，避免用户刚好在到期那一刻操作而撞上 401。
-                // 失败不影响保活结论（真失效会在下一轮请求里暴露）。
-                if (DateTime.UtcNow - _lastPuusRefreshAt
-                    > TimeSpan.FromMilliseconds(UcConstants.PuusRefreshIntervalMs))
-                {
-                    await RefreshPuusAsync().ConfigureAwait(false);
-                }
-                LoginState = PanLoginState.Ok(_accountSig ?? "");
-                return true;
-            }
-            catch (Exception ex)
-            {
-                // 心跳失败必须分清"服务端说凭据无效"和"网络/风控没打通"：
-                // 后者判成过期会让用户白扫一次码（历史上就是这样）。
-                LoginState = PanLoginClassifier.FromQuarkException(ex);
-                return false;
-            }
-        }
-
-        /// <summary>快速校验 __puus 是否仍然有效（轻量、短超时）。</summary>
-        private async Task<bool> QuickValidateAsync()
-        {
-            try
-            {
-                await RequestCoreAsync(HttpMethod.Get, _accountUrl,
-                    new Dictionary<string, string> { { "fr", "pc" }, { "platform", "pc" } },
-                    null, 10).ConfigureAwait(false);
-                return true;
-            }
-            catch (QuarkApiException ex) when (ex.HttpStatus == 401 || ex.HttpStatus == 412)
-            {
-                return false;
-            }
-            catch
-            {
-                // 网络波动时再用 ListDir 做一次交叉验证，不轻易误判失效
-                try
-                {
-                    await RequestCoreAsync(HttpMethod.Get,
-                        _apiBase + "/1/clouddrive/file/sort",
-                        new Dictionary<string, string>
-                        {
-                            { "pr", _pr }, { "fr", "pc" },
-                            { "pdir_fid", "0" }, { "_page", "1" }, { "_size", "1" },
-                        }, null, 10).ConfigureAwait(false);
-                    return true;
-                }
-                catch (QuarkApiException ex2) when (ex2.HttpStatus == 401 || ex2.HttpStatus == 412)
-                {
-                    return false;
-                }
-                catch
-                {
-                    // 两次都因网络失败，保守视为仍有效，避免网络抖动误杀
-                    return true;
-                }
-            }
-        }
-
-        /// <summary>
-        /// 刷新 <c>__puus</c>（会话级短命凭证），**不要求用户重新登录**。
-        /// <para>
-        /// 背景：UC 与夸克的登录态由两个 Cookie 组成 —— <c>__pus</c>（长效，随登录下发）
-        /// 与 <c>__puus</c>（约 3 小时过期）。用户「明明登录成功了，过几小时重启却显示
-        /// 未登录」的真实原因就是 <c>__puus</c> 到期，而不是账号失效。
-        /// </para>
-        /// <para>
-        /// 手法照搬 AList <c>refreshPuus</c> 与 YunX <c>UCApi.refreshSession</c>：
-        /// <b>把 <c>__puus</c> 从 Cookie 里摘掉，只带 <c>__pus</c> 去请求
-        /// <c>/1/clouddrive/config</c></b>，服务端会在 <c>Set-Cookie</c> 里
-        /// 重新下发一个新鲜的 <c>__puus</c>。拿不到就说明长效凭证也废了，
-        /// 这时才真的需要重新登录。
-        /// </para>
-        /// </summary>
-        /// <returns>成功刷新并写回会话返回 true。</returns>
-        public async Task<bool> RefreshPuusAsync()
-        {
-            // 🚨 2026-10-28 补刷新闸门。
-            //    原来这里完全没有互斥：RequestAsync 里**每一个** 401/412 都会调它
-            //    （见 :121 附近的重试分支），而下载/列目录是 128~256 并发，
-            //    于是一次 __puus 过期就会同时打出几十上百个 /1/clouddrive/config，
-            //    既慢又极易触发风控（服务端看到同一 __pus 的高频刷新）。
-            //    现在的语义：
-            //    ① 没人在刷新 → 自己拿闸门去刷；
-            //    ② 已经有人在刷 → **不再发第二个请求**，等它出结果后直接复用。
-            if (!await _puusRefreshGate.WaitAsync(0).ConfigureAwait(false))
-            {
-                await _puusRefreshGate.WaitAsync().ConfigureAwait(false);
-                bool reused = _lastPuusRefreshOk;
-                _puusRefreshGate.Release();
-                return reused;
-            }
-
-            try
-            {
-                bool ok = await RefreshPuusCoreAsync().ConfigureAwait(false);
-                _lastPuusRefreshOk = ok;
-                return ok;
-            }
-            finally
-            {
-                _puusRefreshGate.Release();
-            }
-        }
-
-        /// <summary>
-        /// <see cref="RefreshPuusAsync"/> 的实际实现（不含互斥，调用方必须已持有闸门）。
-        /// </summary>
-        private async Task<bool> RefreshPuusCoreAsync()
-        {
-            // 无论成败都记一次时间：失败时不要把保活心跳变成"每次都要重试刷新"
-            _lastPuusRefreshAt = DateTime.UtcNow;
-
-            string current = CookieStr;
-            if (string.IsNullOrEmpty(current))
-                return false;
-
-            // 没有 __pus 就没有长效凭证，刷新必然失败（YunX 的 isValidCookie 同样要求它）
-            var parsed = QuarkSession.ParseCookies(current);
-            string pus;
-            if (!parsed.TryGetValue(UcConstants.CookiePus, out pus) || string.IsNullOrEmpty(pus))
-                return false;
-
-            // 摘掉 __puus 才是刷新；带着旧值去问，服务端不会重新签发
-            string stripped = StripCookie(current, UcConstants.CookiePuus);
-            if (string.IsNullOrEmpty(stripped))
-                return false;
-
-            string configUrl = _kind == PanKind.Uc ? UcConstants.ConfigUrl : QuarkConstants.ConfigUrl;
-
-            // UC 的 config 也在 pc-api.uc.cn 上，同样被 TLS 指纹拦，必须走 OpenSSL 通道。
-            // 这里不能用临时 QuarkSession（那条路是原生 HttpClient），要直接拿 stripped 拼头。
-            if (NeedsOpenSsl(configUrl))
-            {
-                try
-                {
-                    var uri = new Uri(configUrl);
-                    var hdrs = _session.BuildHeadersForKind(configUrl, api: true);
-                    // 换成摘掉 __puus 的 Cookie 串，服务端才会重新签发
-                    hdrs["Cookie"] = stripped;
-                    var resp = await Task.Run(() => OpenSslTls.Send(
-                        uri.Host, "GET", uri.PathAndQuery, hdrs, null, 20000)).ConfigureAwait(false);
-
-                    string fresh = null;
-                    foreach (var c in resp.Cookies)
-                    {
-                        if (string.IsNullOrEmpty(c.Key) || string.IsNullOrEmpty(c.Value))
-                            continue;
-                        if (string.Equals(c.Key, UcConstants.CookiePuus, StringComparison.OrdinalIgnoreCase))
-                            fresh = c.Value;
-                        else if (string.Equals(c.Key, UcConstants.CookiePus, StringComparison.OrdinalIgnoreCase))
-                            _session.SetCookie(UcConstants.CookiePus, c.Value);
-                    }
-                    if (string.IsNullOrEmpty(fresh))
-                        return false;
-                    _session.SetCookie(UcConstants.CookiePuus, fresh);
-                    RaiseCookieChanged();
-                    return true;
-                }
-                catch
-                {
-                    return false;
-                }
-            }
-
-            QuarkSession tmp = null;
-            try
-            {
-                tmp = new QuarkSession(stripped, DecompressionMethods.None, _kind);
-                tmp.MinIntervalMs = 0;      // 刷新是一次性请求，不必节流
-                using (var resp = await tmp.SendWithRetryAsync(() =>
-                {
-                    var req = new HttpRequestMessage(HttpMethod.Get, configUrl);
-                    tmp.ApplyHeadersForKind(req, configUrl, api: true);
-                    return req;
-                }, 2, CancellationToken.None).ConfigureAwait(false))
-                {
-                    // 服务端下发的 __puus/__pus 由临时会话的 CookieContainer 自动收下
-                    string newPuus = tmp.GetCookieValue(UcConstants.CookiePuus);
-                    if (string.IsNullOrEmpty(newPuus))
-                        return false;
-
-                    _session.SetCookie(UcConstants.CookiePuus, newPuus);
-                    string newPus = tmp.GetCookieValue(UcConstants.CookiePus);
-                    if (!string.IsNullOrEmpty(newPus) && !string.Equals(newPus, pus, StringComparison.Ordinal))
-                        _session.SetCookie(UcConstants.CookiePus, newPus);
-                    RaiseCookieChanged();
-                    return true;
-                }
-            }
-            catch
-            {
-                return false;
-            }
-            finally
-            {
-                if (tmp != null)
-                    tmp.Dispose();
-            }
-        }
-
-        /// <summary>
-        /// 通知订阅方「会话 Cookie 变了」。订阅方负责落盘。
-        /// 事件回调里出异常绝不能反过来炸掉续期流程，所以整段吞异常。
-        /// </summary>
-        private void RaiseCookieChanged()
-        {
-            try { CookieChanged?.Invoke(); } catch { /* 续期已成功、新 Cookie 已在内存；订阅方的落盘异常不能反过来炸掉续期流程（落盘失败应在订阅方留痕）。 */ }
-        }
-
-        /// <summary>从 Cookie 串里去掉指定名字的项（对应 YunX 的 <c>withoutPuus</c>）。</summary>
-        private static string StripCookie(string cookie, string name)
-        {
-            if (string.IsNullOrEmpty(cookie) || string.IsNullOrEmpty(name))
-                return cookie;
-            var parts = new List<string>();
-            foreach (var raw in cookie.Split(';'))
-            {
-                string p = raw.Trim();
-                if (p.Length == 0)
-                    continue;
-                if (p.StartsWith(name + "=", StringComparison.OrdinalIgnoreCase))
-                    continue;
-                parts.Add(p);
-            }
-            return string.Join("; ", parts);
-        }
-
-        /// <summary>启动后台保活心跳。周期带随机抖动，避免固定节奏被识别。</summary>
-        public void StartKeepAlive(int intervalMinutes = 5)
-        {
-            lock (_keepAliveLock)
-            {
-                _keepAliveFails = 0;      // 重新开始保活 → 失败计数归零
-                StopKeepAliveLocked();
-                // 首次触发：interval 的 50%–100% 随机（避免所有实例同时心跳）
-                int dueMs = (int)(intervalMinutes * 60 * 1000 * (0.5 + 0.5 * Rng.NextDouble()));
-                int periodMs = intervalMinutes * 60 * 1000;
-                _keepAliveTimer = new Timer(_ => { var __ = KeepAliveTickAsync(); },
-                    null, dueMs, periodMs);
-            }
-        }
-
-        /// <summary>停止后台保活心跳。</summary>
-        public void StopKeepAlive()
-        {
-            lock (_keepAliveLock)
-            {
-                _keepAliveFails = 0;      // 重新开始保活 → 失败计数归零
-                StopKeepAliveLocked();
-            }
-        }
-
-        private void StopKeepAliveLocked()
-        {
-            _keepAliveTimer?.Dispose();
-            _keepAliveTimer = null;
-        }
-
-        /// <summary>
-        /// 保活心跳**连续失败**到阈值时触发一次 —— 登录态很可能已经失效。
-        /// 用户问「账号状态多久刷新一次」时发现：原来这里
-        /// 失败**只静默记录**，于是登录真的过期了，界面还显示着昵称和绿色容量条，
-        /// 用户完全不知道，直到某个操作撞到 401。现在会通知 UI 明确提示。
-        /// ⚠️ 在**后台线程**上触发，订阅方必须自己切回 UI 线程。
-        /// ⚠️ 只触发一次（随后停掉心跳），避免每 5 分钟骚扰一次。
-        /// </summary>
-        public event Action LoginExpired;
-
-        /// <summary>
-        /// 会话 Cookie 被自动续期后触发（<c>__puus</c> 刷新、<c>__pus</c> 轮换）。
-        /// <para>
-        /// 🚨 2026-10-28 补：<c>RefreshPuusAsync</c> 原来只把新值写进内存里的
-        /// <c>_session</c>，**从来不落盘** —— 唯一写配置的地方是登录成功那一段。
-        /// 后果有两个：
-        /// ① 重启后拿的是启动时的旧 <c>__puus</c>，第一个请求必然 401，
-        ///   而 <c>RequestAsync</c> 在重试前会先 <c>Task.Delay(2~4s)</c>，
-        ///    于是「每次启动都慢好几秒」；
-        /// ② 若 <c>__pus</c> 本身也轮换了（长效令牌），旧值落盘 = 下次启动直接登录失效，
-        ///    用户被迫重新扫码。
-        /// </para>
-        /// <para>⚠️ 在**后台线程**上触发，订阅方要自己决定是否需要切回 UI 线程。</para>
-        /// </summary>
-        public event Action CookieChanged;
-
-        /// <summary>连续失败几次才判定登录失效。单次失败可能只是网络抖动。</summary>
-        private const int KeepAliveFailThreshold = 2;
-
-        private int _keepAliveFails;
-
-        private async Task KeepAliveTickAsync()
-        {
-            try
-            {
-                bool ok = await KeepAliveAsync().ConfigureAwait(false);
-                if (ok)
-                {
-                    _keepAliveFails = 0;
-                    return;
-                }
-
-                // ⚠️ 单次失败不算数：网络抖一下也会失败。连续 2 次才判定失效
-                //    （与 ValidateAsync 里"两次都因网络失败保守视为仍有效"同一个思路）。
-                //
-                // 🚨 2026-12-04（T66）：只有服务端**明确说凭据无效**才计数。
-                //    网络超时、5xx、429、412 风控、验证码这类失败重试即可，
-                //    过去把它们也计入"连续失败"→ 一次网络抖动就弹「登录已过期」，
-                //    用户被迫重新扫码，而账号其实一直是好的。
-                if (!LoginState.NeedsRelogin)
-                {
-                    _keepAliveFails = 0;
-                    return;
-                }
-
-                _keepAliveFails++;
-                if (_keepAliveFails >= KeepAliveFailThreshold)
-                {
-                    StopKeepAlive();      // 已经失效了就别再打了
-                    try { LoginExpired?.Invoke(); } catch { /* LoginExpired 订阅方在后台线程执行；提示发不出去也不能中断「已判定失效、停掉心跳」的收尾。 */ }
-                }
-            }
-            catch { /* 保活是后台定时器：失败已由 KeepAliveAsync 分类进 LoginState，这里兜最后一道，不能让回调异常终止后续心跳。 */ }
         }
 
         public void Dispose()

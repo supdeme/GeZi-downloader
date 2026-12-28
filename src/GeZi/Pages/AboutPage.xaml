@@ -1,0 +1,107 @@
+<UserControl x:Class="GeZi.AboutPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:GeZi"
+             FontFamily="{StaticResource AppFontFamily}"
+             TextOptions.TextFormattingMode="Display"
+             UseLayoutRounding="True">
+    <UserControl.Resources>
+                        <!-- 2026-12-22（用户）：开源地址 / 作者 B 站 —— 下划线文字链接（明显可点，又不像按钮）。 -->
+                        <Style x:Key="AboutLinkButton" TargetType="Button">
+                            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+                            <Setter Property="Cursor" Value="Hand"/>
+                            <Setter Property="FontSize" Value="12.5"/>
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="Button">
+                                        <TextBlock x:Name="Txt" Text="{TemplateBinding Content}"
+                                                   FontSize="{TemplateBinding FontSize}"
+                                                   Foreground="{TemplateBinding Foreground}"
+                                                   TextDecorations="Underline" Padding="2,2"/>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+    </UserControl.Resources>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0"
+                                  HorizontalContentAlignment="Stretch">
+                        <Grid Margin="20,18,20,16">
+                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center"
+                                        MaxWidth="600">
+
+                                <Border Width="96" Height="96" CornerRadius="24"
+                                        Background="{DynamicResource SurfaceSunkenBrush}"
+                                        HorizontalAlignment="Center">
+                                    <Image Source="/Resources/app-logo.png" Width="66" Height="66"
+                                           Stretch="Uniform"
+                                           RenderOptions.BitmapScalingMode="HighQuality"/>
+                                </Border>
+
+                                <TextBlock Text="鸽子下载" FontSize="28" FontWeight="SemiBold"
+                                           HorizontalAlignment="Center" Margin="0,16,0,0"
+                                           Foreground="{DynamicResource TextPrimaryBrush}"/>
+
+                                <Border Background="{DynamicResource SurfaceAltBrush}" CornerRadius="6"
+                                        Padding="8,2,8,3" Margin="0,9,0,0"
+                                        HorizontalAlignment="Center">
+                                    <TextBlock x:Name="AboutVersionBadge" Text="v?" FontSize="12"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                </Border>
+
+                                <TextBlock Text="多网盘下载器 —— 解析分享链接，免转存直链下载，边下边播"
+                                           FontSize="12.5" HorizontalAlignment="Center"
+                                           Margin="0,14,0,0" TextAlignment="Center" TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextTertiaryBrush}"/>
+
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center"
+                                            Margin="0,22,0,0">
+                                    <Button Content="检查更新" Click="OnAboutCheckUpdate"
+                                            Style="{StaticResource PrimaryButton}" Margin="0,0,10,0"/>
+                                    <Button Content="赞赏支持" Click="OnAboutReward"
+                                            Style="{StaticResource SecondaryButton}"/>
+                                </StackPanel>
+
+                                <TextBlock x:Name="AboutUpdateStatusText" Margin="0,12,0,0"
+                                           HorizontalAlignment="Center" TextAlignment="Center"
+                                           FontSize="11" MaxWidth="420" TextWrapping="NoWrap"
+                                           TextTrimming="CharacterEllipsis"
+                                           Visibility="Collapsed"
+                                           ToolTipService.ShowDuration="20000"
+                                           Foreground="{DynamicResource TextTertiaryBrush}"/>
+
+                                <Border Height="1" Background="{DynamicResource BorderBrushSoft}"
+                                        Width="360" Margin="0,28,0,0" HorizontalAlignment="Center"/>
+
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center"
+                                            Margin="0,14,0,0">
+                                    <Button Content="开源地址" Click="OnAboutGithub"
+                                            Style="{StaticResource AboutLinkButton}"/>
+                                    <TextBlock Text="·" FontSize="12" Margin="10,0" VerticalAlignment="Center"
+                                               Foreground="{DynamicResource TextTertiaryBrush}"/>
+                                    <Button Content="作者 B 站" Click="OnAboutBilibili"
+                                            Style="{StaticResource AboutLinkButton}"/>
+                                </StackPanel>
+
+                                <TextBlock HorizontalAlignment="Center" Margin="0,12,0,0" FontSize="11.5">
+                                    <Run Text="作者 " Foreground="{DynamicResource TextTertiaryBrush}"/>
+                                    <Run Text="Yi Yuan" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                    <Run Text="  ·  开源协议 " Foreground="{DynamicResource TextTertiaryBrush}"/>
+                                    <Run Text="AGPL-3.0" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                    <Run Text="  ·  " Foreground="{DynamicResource TextTertiaryBrush}"/>
+                                    <Run Text="无广告 · 无遥测" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                </TextBlock>
+
+                                <TextBlock Text="发现问题或有建议，欢迎在 GitHub 提 Issue"
+                                           HorizontalAlignment="Center" Margin="0,8,0,0" FontSize="11"
+                                           Foreground="{DynamicResource TextTertiaryBrush}"/>
+
+                            </StackPanel>
+                        </Grid>
+                    </ScrollViewer>
+</UserControl>

@@ -1,18 +1,4 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-//
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-//
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Collections.Generic;
@@ -21,33 +7,16 @@ using GeZi.Core.Models;
 
 namespace GeZi.Core.Support
 {
-    /// <summary>
-    /// 直链短时缓存。沿用早期原型定下的 `LINK_TTL = 600`（10 分钟）。
-    ///
-    /// 为什么需要：同一次会话里，用户常对同一批文件反复操作
-    /// （先「导出直链」看一眼、再点「下载」、再「重试失败的」）。
-    /// 没有缓存就会每次都重新打一轮取链接口 —— 而夸克对取链有频率风控，
-    /// 反复问很容易触发限流，反而让**真正需要**的那次取链失败。
-    ///
-    /// 缓存的直链必须是**未过期**的：夸克直链带时效签名，
-    /// 缓存超过 TTL 就丢弃，否则会把过期链喂给下载器（下载器虽有自愈重取，
-    /// 但那是兜底路径，正常路径不该依赖它）。
-    ///
-    /// 线程安全：取链发生在 UI 线程的 async 流程里，但 DownloadScheduler 的
-    /// 续传回调（LinkRefresher）在后台线程 —— 所以加锁保护。
-    /// </summary>
+    /// <summary>直链短时缓存。沿用早期原型定下的 `LINK_TTL = 600`（10 分钟）。</summary>
     public sealed class LinkCache
     {
-        /// <summary>
-        /// 直链缓存有效期（秒）。取自 <see cref="LinkLifetime.CacheSeconds"/>，
-        /// 必须小于服务端有效期，否则缓存命中时会直接发出死链。
-        /// </summary>
+        /// <summary>直链缓存有效期（秒）。取自 ， 必须小于服务端有效期，否则缓存命中时会直接发出死链。</summary>
         private const int TtlSeconds = LinkLifetime.CacheSeconds;
 
         private sealed class Entry
         {
             public string Url;
-            /// <summary>写入时缓存所处的账号作用域（见 <see cref="Scope"/>）。</summary>
+            /// <summary>写入时缓存所处的账号作用域（见 ）。</summary>
             public string Scope;
             public string Md5;
             public string Sha1;
@@ -55,27 +24,10 @@ namespace GeZi.Core.Support
             public DateTime Stamp;
         }
 
-        /// <summary>
-        /// 缓存条目上限（2026-12-04 优化）。超过时先清过期项，仍超就按写入时间淘汰最旧的四分之一。
-        /// <para>
-        /// 🚨 原来 <see cref="PutLink"/> 只写不清理：过期条目只在**被再次访问**时才删。
-        /// 一次批量下几千个文件就会在内存里留几千条永不访问的过期链
-        /// （每条含 3 个哈希 + 完整带签名的 URL），属于无界增长。
-        /// </para>
-        /// </summary>
+        /// <summary>缓存条目上限（2026-12-04 优化）。</summary>
         private const int MaxEntries = 4096;
 
-        /// <summary>
-        /// 账号作用域（2026-12-04）。缓存里的直链是**拿某个账号的凭证签出来的**，
-        /// 而 key 只有 fid —— 架构上从没设防过：换号/删号后只要有一处忘了 Clear，
-        /// 同一个 fid 就会命中另一个账号的链（夸克的 fid 是随机串，撞不上，
-        /// 但这是「靠数据巧合保证正确」）。
-        /// <para>
-        /// 现在每条记录记住自己写入时的作用域，作用域不同的直接当未命中；
-        /// 改作用域本身会清空缓存（旧链对新账号本来也用不了）。
-        /// 调用方必须每次读写前把当前账号指纹赋给它（见 MainWindow.SyncLinkCache）。
-        /// </para>
-        /// </summary>
+        /// <summary>账号作用域（2026-12-04）。</summary>
         public string Scope
         {
             get { return _scope; }
@@ -162,10 +114,7 @@ namespace GeZi.Core.Support
             }
         }
 
-        /// <summary>
-        /// 容量治理（必须持锁调用）：先删过期项，仍超上限就丢掉最旧的四分之一。
-        /// 丢掉的条目只是「下次要重新取链」，不影响正确性。
-        /// </summary>
+        /// <summary>容量治理（必须持锁调用）：先删过期项，仍超上限就丢掉最旧的四分之一。</summary>
         private void TrimLocked()
         {
             DateTime now = DateTime.UtcNow;

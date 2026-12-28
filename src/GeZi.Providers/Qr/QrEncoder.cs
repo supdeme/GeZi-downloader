@@ -1,18 +1,4 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-//
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-//
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Collections.Generic;
@@ -23,14 +9,7 @@ using GeZi.Core.Support;
 
 namespace GeZi.Providers.Qr
 {
-    /// <summary>
-    /// 精简 QR 码编码器（纯 C#，零依赖）。
-    /// 只实现登录场景所需的能力：byte 模式、自动选版、纠错等级 M、掩码自动择优。
-    /// 输出布尔矩阵（true = 深色模块），由 UI 层自行绘制。
-    ///
-    /// 之所以自己写而不引 NuGet：单为一张登录二维码引入第三方库，
-    /// 不值得为此增加打包体积与供应链面。
-    /// </summary>
+    /// <summary>精简 QR 码编码器（纯 C#，零依赖）。</summary>
     public static class QrEncoder
     {
         /// <summary>编码结果为模块矩阵，true 表示深色。</summary>
@@ -45,10 +24,7 @@ namespace GeZi.Providers.Qr
             return BuildMatrix(codewords, version, ecCount, blockGroups);
         }
 
-        /// <summary>
-        /// 把内容编码为可直接显示的 24 位 BGR 位图数据（自下而上、每行按 4 字节对齐）。
-        /// 返回的数据可直接喂给 System.Drawing.Bitmap，避免 UI 层再写一遍绘制代码。
-        /// </summary>
+        /// <summary>把内容编码为可直接显示的 24 位 BGR 位图数据（自下而上、每行按 4 字节对齐）。</summary>
         /// <param name="text">要编码的内容</param>
         /// <param name="scale">每个模块的像素边长（>=1）</param>
         /// <param name="quietZone">四周静默区的模块数，标准要求 >= 4</param>
@@ -309,17 +285,13 @@ namespace GeZi.Providers.Qr
             if (version >= 7)
                 PlaceVersionReserve(reserved, version, size);
 
-            // 数据填充：从右下角开始、每次取两列、上下折返（之字形）。
             // 注意 M 列的处理：整个第 6 列是垂直时序图形，遇到时要整列跳过，
-            // 且折返方向仍按"两列一组"推进（这就是列 6 处 col-- 的作用）。
             int bitIdx = 0;
             int totalBits = codewords.Length * 8;
             bool upward = true;
             for (int col = size - 1; col > 0; col -= 2)
             {
                 // 第 6 列整列是垂直时序图形，不参与数据填充。
-                // 标准做法是把"当前列"整体跳到 5，随后照常配对 (5,4)，
-                // 而不是把本组改写成 (7,5)——后者会让第 5 列被填两次、bit 流错位。
                 if (col == 6)
                     col = 5;
 
@@ -373,12 +345,7 @@ namespace GeZi.Providers.Qr
             return best;
         }
 
-        /// <summary>
-        /// 放置 3 个定位图形（左上、右上、左下）。
-        /// 注意：**没有右下角**——把两个坐标做笛卡尔积会凭空多出一个右下定位图形，
-        /// 从而吃掉一大片数据区（这是最容易犯的错）。这里显式列出三个坐标。
-        /// 每个图形本体 7×7，外加一圈分隔带，故偏移取 -1..7。
-        /// </summary>
+        /// <summary>放置 3 个定位图形（左上、右上、左下）。</summary>
         private static void PlaceFinders(bool[,] m, bool[,] r, int size)
         {
             var corners = new[]
@@ -409,11 +376,7 @@ namespace GeZi.Providers.Qr
             }
         }
 
-        /// <summary>
-        /// 时序图形（Timing Pattern）：第 6 行与第 6 列上黑白交替的定位参考线。
-        /// 范围是 8..size-9（两端与定位图形相接处已被定位图形占用）。
-        /// 同时把 (6,8)/(8,6) 这类与格式信息交叉的点也标记为已占用。
-        /// </summary>
+        /// <summary>时序图形（Timing Pattern）：第 6 行与第 6 列上黑白交替的定位参考线。</summary>
         private static void PlaceTiming(bool[,] m, bool[,] r, int size)
         {
             // 时序图形：第 6 行与第 6 列上，介于上下/左右定位图形之间的区间。
@@ -436,9 +399,7 @@ namespace GeZi.Providers.Qr
             foreach (int gr in coords)
                 foreach (int gc in coords)
                 {
-                    // 与三个定位图形（含分隔带）重叠的对齐图形要整块跳过。
                     // 判据必须是"图形矩形是否与定位区相交"，而不是只看中心点是否被占用——
-                    // 只用中心点判断会在部分版本上误判，进而多占/少占数据区。
                     if (OverlapsFinder(gr, gc, size))
                         continue;
 
@@ -454,18 +415,10 @@ namespace GeZi.Providers.Qr
                 }
         }
 
-        /// <summary>
-        /// 判断某个对齐图形中心 (gr, gc) 是否与三个定位图形之一重叠。
-        /// 注意：定位图形只有左上、右上、左下三个，**右下角没有**，
-        /// 所以判据必须是"两个坐标同时落在各自的定位区间内"，
-        /// 而不能简单地认为"靠近任意边界就算重叠"——那样会把右下的对齐图形误删。
-        /// 定位图形连同分隔带占 0..7 与 size-8..size-1。
-        /// </summary>
+        /// <summary>判断某个对齐图形中心 (gr, gc) 是否与三个定位图形之一重叠。</summary>
         private static bool OverlapsFinder(int gr, int gc, int size)
         {
             // 三个定位图形只有左上、右上、左下（右下没有）。
-            // 对齐图形本体 5×5，中心 (gr,gc)，覆盖 [gr-2,gr+2] × [gc-2,gc+2]；
-            // 定位图形连同分隔带覆盖 [0,7] 或 [size-8,size-1]。
             const int half = 2;
             int r0 = gr - half, r1 = gr + half;
             int c0 = gc - half, c1 = gc + half;
@@ -480,12 +433,7 @@ namespace GeZi.Providers.Qr
                 || (RowHitsBottom && ColHitsLeft);
         }
 
-        /// <summary>
-        /// 各版本的对齐图形中心坐标（ISO/IEC 18004 附表）。
-        /// 这张表是规范给定的，不要用公式去推导——推导很容易在部分版本上出错，
-        /// 而一旦对齐图形坐标错位，就会吃掉/多占数据区，导致整个码无法解码。
-        /// 索引 = version - 1。
-        /// </summary>
+        /// <summary>各版本的对齐图形中心坐标（ISO/IEC 18004 附表）。</summary>
         private static readonly int[][] AlignmentTable =
         {
             new int[0],                         // 1  （版本 1 无对齐图形）
@@ -517,12 +465,7 @@ namespace GeZi.Providers.Qr
             return AlignmentTable[version - 1];
         }
 
-        /// <summary>
-        /// 标记格式信息占用的格子，使其不被数据填充覆盖。
-        /// 注意：第 8 行/第 8 列上穿插着时序图形（第 6 行/第 6 列），
-        /// 格式信息在这些位置的落点是"跳开"的，不能简单地把整行整列都划进来。
-        /// 这里按标准列出每个格式位的确切坐标。
-        /// </summary>
+        /// <summary>标记格式信息占用的格子，使其不被数据填充覆盖。</summary>
         private static void PlaceFormatReserve(bool[,] r, int size)
         {
             // 副本 A：左上
@@ -573,21 +516,7 @@ namespace GeZi.Providers.Qr
                 }
         }
 
-        /// <summary>
-        /// 写入格式信息（15 位）。按 ISO/IEC 18004 定义：
-        /// bit 0 是最低位，bit 14 是最高位。
-        ///
-        /// 两个副本的落位规则（这是最容易写错的地方）：
-        /// - 副本 A（左上，需绕开定位图形）：
-        ///     bits 0..5  -> (8, 0..5)
-        ///     bit  6     -> (8, 7)
-        ///     bit  7     -> (8, 8)
-        ///     bit  8     -> (7, 8)
-        ///     bits 9..14 -> (5..0, 8)   即 bit i 落在行 (14-i)
-        /// - 副本 B：
-        ///     bits 0..6  -> (size-1 .. size-7, 8)
-        ///     bits 7..14 -> (8, size-8 .. size-1)
-        /// </summary>
+        /// <summary>写入格式信息（15 位）。</summary>
         private static void PlaceFormat(bool[,] m, int size, int mask)
         {
             int data = (0b00 << 3) | mask;      // 纠错等级 M = 00
@@ -638,12 +567,7 @@ namespace GeZi.Providers.Qr
             }
         }
 
-        /// <summary>
-        /// 掩码罚分（ISO/IEC 18004 §8.8.2 的四条规则）。
-        /// 完整实现四条规则很重要：只算前两条时，评分会偏离标准，
-        /// 挑出的"最优"掩码往往不是真正的低罚分掩码，部分解码器（如 OpenCV）
-        /// 对非最优掩码的鲁棒性明显更差，会导致扫不出来。
-        /// </summary>
+        /// <summary>掩码罚分（ISO/IEC 18004 §8.8.2 的四条规则）。</summary>
         private static int Score(bool[,] m, int size)
         {
             int score = 0;
@@ -699,10 +623,7 @@ namespace GeZi.Providers.Qr
             return score;
         }
 
-        /// <summary>
-        /// 判断从 (r,c) 出发、沿 (dr,dc) 方向是否为 1:1:3:1:1 图案，
-        /// 且其前后至少一侧有 4 个连续浅色模块（标准要求的"静默区"上下文）。
-        /// </summary>
+        /// <summary>判断从 (r,c) 出发、沿 (dr,dc) 方向是否为 1:1:3:1:1 图案， 且其前后至少一侧有 4 个连续浅色模块（标准要求的"静默区"上下文）。</summary>
         private static bool IsFinderLike(bool[,] m, int r, int c, int dr, int dc)
         {
             // 核心 7 格图案：深 浅 深 深 深 浅 深

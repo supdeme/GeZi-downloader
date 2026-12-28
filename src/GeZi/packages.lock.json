@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "dependencies": {
+    ".NETFramework,Version=v4.8": {
+      "Microsoft.Web.WebView2": {
+        "type": "Direct",
+        "requested": "[1.0.3351.48, )",
+        "resolved": "1.0.3351.48",
+        "contentHash": "UIzXdl3x3H2MX2es7+BHYT3pLkLoT7090omqla9S3MQQCma0slwiY+CXBM6x0LmdLTpksoQ6XUqOAXrtxjtklQ=="
+      },
+      "gezi.application": {
+        "type": "Project",
+        "dependencies": {
+          "GeZi.Core": "[2.5.0, )"
+        }
+      },
+      "gezi.core": {
+        "type": "Project"
+      },
+      "gezi.downloadengine": {
+        "type": "Project",
+        "dependencies": {
+          "GeZi.Core": "[2.5.0, )"
+        }
+      },
+      "gezi.providers": {
+        "type": "Project",
+        "dependencies": {
+          "GeZi.Core": "[2.5.0, )"
+        }
+      }
+    },
+    ".NETFramework,Version=v4.8/win-x64": {
+      "Microsoft.Web.WebView2": {
+        "type": "Direct",
+        "requested": "[1.0.3351.48, )",
+        "resolved": "1.0.3351.48",
+        "contentHash": "UIzXdl3x3H2MX2es7+BHYT3pLkLoT7090omqla9S3MQQCma0slwiY+CXBM6x0LmdLTpksoQ6XUqOAXrtxjtklQ=="
+      }
+    }
+  }
+}

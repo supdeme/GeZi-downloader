@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         Title="关于 鸽子下载"
-        Width="460"
+        Width="480"
         SizeToContent="Height"
         WindowStyle="None"
         Background="{DynamicResource SurfaceBrush}"
@@ -28,7 +28,7 @@
         4. **新增「更新」卡**：更新包的下载进度显示在**这里**，而不是「下载」页。
     -->
     <shell:WindowChrome.WindowChrome>
-        <shell:WindowChrome CaptionHeight="44" ResizeBorderThickness="0"
+        <shell:WindowChrome CaptionHeight="48" ResizeBorderThickness="0"
                             CornerRadius="0" GlassFrameThickness="0"
                             UseAeroCaptionButtons="False"/>
     </shell:WindowChrome.WindowChrome>
@@ -43,19 +43,19 @@
             </Grid.RowDefinitions>
 
             <!-- ============ 标题栏 ============ -->
-            <Grid Grid.Row="0" Height="44" Background="Transparent">
-                <TextBlock Text="关于 鸽子下载" Margin="20,0,44,0"
+            <Grid Grid.Row="0" Height="48" Background="Transparent">
+                <TextBlock Text="关于 鸽子下载" Margin="24,0,48,0"
                            VerticalAlignment="Center"
-                           FontSize="13" FontWeight="SemiBold"
+                           FontSize="14" FontWeight="SemiBold"
                            Foreground="{DynamicResource TextPrimaryBrush}"/>
                 <Button x:Name="CloseBtn" Click="OnCloseClick"
                         shell:WindowChrome.IsHitTestVisibleInChrome="True"
                         AutomationProperties.Name="关闭"
                         HorizontalAlignment="Right" VerticalAlignment="Center"
-                        Margin="0,0,10,0" Width="30" Height="30"
+                        Margin="0,0,12,0" Width="30" Height="30"
                         Style="{StaticResource CaptionCloseButton}" ToolTip="关闭">
                     <Path Data="{StaticResource IconClose}" Stretch="Uniform" Width="11" Height="11"
-                          Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.8"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.8"
                           StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                 </Button>
             </Grid>
@@ -63,7 +63,7 @@
             <!-- ============ 内容（可滚动） ============ -->
             <ScrollViewer Grid.Row="1" MaxHeight="560" VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled" Padding="0,0,2,0">
-                <StackPanel Margin="18,0,18,6">
+                <StackPanel Margin="20,0,20,8">
 
                     <!-- ① 品牌卡 -->
                     <Border Style="{StaticResource PrimaryCard}">
@@ -156,7 +156,7 @@
                                        Foreground="{DynamicResource TextSecondaryBrush}"/>
                             <TextBlock Style="{StaticResource ProseText}" FontSize="11" Margin="0,5,0,0"
                                        TextWrapping="Wrap"
-                                       Text="一款多网盘分享链接解析与高速下载工具，支持夸克 / UC / 阿里云盘 / 迅雷云盘。粘贴分享链接即可下载，登录后可浏览、转存并下载自己的网盘文件。"/>
+                                       Text="一款多网盘分享链接解析与高速下载工具，支持夸克 / UC / 阿里云盘 / 迅雷云盘 / 移动云盘 / 115网盘 / 天翼 / PikPak。粘贴分享链接即可下载，登录后可浏览、转存并下载自己的网盘文件。"/>
                             <TextBlock Style="{StaticResource ProseText}" FontSize="11" Margin="0,6,0,0"
                                        TextWrapping="Wrap"><Run Text="本项目" /><Run
                                         Text="完全开源" FontWeight="SemiBold" /><Run
@@ -203,7 +203,7 @@
             <!-- ============ 底部（固定，不随内容滚动） ============ -->
             <Border Grid.Row="2" Background="{DynamicResource SurfaceBrush}"
                     BorderBrush="{DynamicResource BorderBrushSoft}" BorderThickness="0,1,0,0"
-                    Padding="18,12">
+                    Padding="20,14">
                 <Button x:Name="OkBtn" Content="关闭" Click="OnCloseClick"
                         AutomationProperties.Name="关闭"
                         Style="{StaticResource PrimaryButton}"

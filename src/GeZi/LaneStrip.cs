@@ -1,15 +1,4 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Windows;
@@ -17,27 +6,10 @@ using System.Windows.Media;
 
 namespace GeZi
 {
-    /// <summary>
-    /// 「连接车道」—— 一排小格子，前 <see cref="Filled"/> 个点亮，用来一眼看出
-    /// 「是服务端限速，还是客户端没把连接发出去」。
-    ///
-    /// <para>
-    /// 🚨 为什么要有这个控件：原先是 XAML 里一个 <c>ItemsControl</c> 绑
-    /// <c>ItemsSource="{Binding Lanes}"</c>，而 <c>Lanes</c> 是个每次读取都
-    /// <c>new bool[20]</c> 的 getter —— 进度每 500ms 报一次，每个在跑的任务
-    /// 就要把 20 个 <c>Border</c> 全部销毁重建。3 个并发就是每秒 120 个
-    /// Border 的创建/销毁，2000 个任务时这是任务列表卡顿的主因之一。
-    ///
-    /// 现在改成**一个元素自绘 20 个矩形**：单行视觉元素从 33 个降到 14 个，
-    /// 且这 20 个格子不再参与布局、不再有子元素、不再有数据绑定。
-    /// 只有 <see cref="Filled"/> 真的变了才 <see cref="UIElement.InvalidateVisual"/>。
-    /// </para>
-    ///
-    /// 外观刻意与原来的 XAML 保持像素级一致：格宽 3、高 10、间距 2、圆角 1.5。
-    /// </summary>
+    /// <summary>「连接车道」—— 一排小格子，前 个点亮，用来一眼看出 「是服务端限速，还是客户端没把连接发出去」。</summary>
     public sealed class LaneStrip : FrameworkElement
     {
-        /// <summary>格子总数。默认 20（与 <c>TaskItem.LaneSlots</c> 一致）。</summary>
+        /// <summary>格子总数。默认 20（与 TaskItem.LaneSlots 一致）。</summary>
         public static readonly DependencyProperty SlotsProperty =
             DependencyProperty.Register("Slots", typeof(int), typeof(LaneStrip),
                 new FrameworkPropertyMetadata(20,
@@ -45,7 +17,7 @@ namespace GeZi
                     FrameworkPropertyMetadataOptions.AffectsRender,
                     OnSlotsChanged));
 
-        /// <summary>点亮的格子数（0 ~ <see cref="Slots"/>）。</summary>
+        /// <summary>点亮的格子数（0 ~ ）。</summary>
         public static readonly DependencyProperty FilledProperty =
             DependencyProperty.Register("Filled", typeof(int), typeof(LaneStrip),
                 new FrameworkPropertyMetadata(0,
@@ -64,13 +36,13 @@ namespace GeZi
                 new FrameworkPropertyMetadata(null,
                     FrameworkPropertyMetadataOptions.AffectsRender));
 
-        /// <summary>格宽。与旧 XAML 的 <c>Width="3"</c> 一致。</summary>
+        /// <summary>格宽。与旧 XAML 的 Width="3" 一致。</summary>
         private const double CellWidth = 3.0;
-        /// <summary>格高。与旧 XAML 的 <c>Height="10"</c> 一致。</summary>
+        /// <summary>格高。与旧 XAML 的 Height="10" 一致。</summary>
         private const double CellHeight = 10.0;
-        /// <summary>格间距。与旧 XAML 的 <c>Margin="0,0,2,0"</c> 一致。</summary>
+        /// <summary>格间距。与旧 XAML 的 Margin="0,0,2,0" 一致。</summary>
         private const double CellGap = 2.0;
-        /// <summary>圆角。与旧 XAML 的 <c>CornerRadius="1.5"</c> 一致。</summary>
+        /// <summary>圆角。与旧 XAML 的 CornerRadius="1.5" 一致。</summary>
         private const double CellRadius = 1.5;
 
         public int Slots

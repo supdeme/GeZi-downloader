@@ -32,6 +32,11 @@
     <!-- 2026-12-04：断言 HttpRequestException 属于「传输层抖动」需要它 -->
     <Reference Include="System.Net.Http" />
     <Reference Include="System.IO.Compression.FileSystem" />
+    <!-- 账号仓库的落地验证：net48 下能否建库/读写/重开（lib/net48 二进制固化）。 -->
+    <Reference Include="LiteDB">
+      <HintPath>..\..\lib\net48\LiteDB.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
   </ItemGroup>
 
 </Project>

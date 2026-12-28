@@ -15,13 +15,16 @@
 | 组件 | 版本 | 许可证 | 用途 | 分发形式 |
 |---|---|---|---|---|
 | [ZXing.Net](#1-zxingnet) | 0.16.11 | Apache-2.0 | 二维码解码 | `zxing.dll`（随程序集分发） |
-| [OpenSSL](#3-openssl) | 3.5.7 | Apache-2.0 | 扫码登录 / 账号信息通道（P/Invoke） | `src/GeZi.Core/lib/OpenSSL/libssl-3-x64.dll`、`libcrypto-3-x64.dll` |
+| [BoringSSL](#2-boringssl) | f825229 | Apache-2.0 | 四网盘全部 HTTPS 通道（P/Invoke） | `src/GeZi.Core/lib/OpenSSL/ssl.dll`、`crypto.dll` |
 | [.NET Framework](#4-microsoft-组件) | 4.8 | 微软系统组件 | 应用运行时 | 目标框架（用户系统自带） |
-| [Microsoft VC++ 运行时](#4-microsoft-组件) | 14.x | 微软可再分发条款 | OpenSSL 的 C 运行时 | `src/GeZi.Core/lib/OpenSSL/vcruntime140*.dll` |
+| Microsoft VC++ 运行时 | — | 不需分发 | BoringSSL 已静态链接 CRT | — |
 | [Microsoft.Web.WebView2](#5-microsoftwebwebview2) | 1.0.3351.48 | MIT | 多网盘内嵌登录（UC 等） | `Microsoft.Web.WebView2.Core.dll`、`Microsoft.Web.WebView2.Wpf.dll`、`WebView2Loader.dll`（**不含 Runtime**） |
+| [LiteDB](#7-litedb) | 5.0.21 | MIT | 账号仓库（单文件文档库） | `lib/net48/LiteDB.dll`（随程序集分发） |
 
 > ⚠️ **本项目不再是「零 NuGet 依赖」**：2026-10 引入 `Microsoft.Web.WebView2`（唯一的 NuGet 包），
 > 用于多网盘内嵌登录。构建需要能还原该包。
+> 另有一个**二进制固化**组件 **LiteDB**（账号仓库，MIT），直接放在 `lib/net48/`，
+> 不参与 NuGet 还原，随程序集一起分发。
 > 运行时侧不打包：机器上没有 WebView2 Runtime 时，内嵌登录入口会自动降级，
 > 手动粘贴凭证的通道始终可用 —— 程序不会因此无法启动。
 
@@ -33,27 +36,29 @@
 - **作者**：Michael Jahn
 - **项目地址**：<https://github.com/micjahn/ZXing.Net/>
 - **许可证**：Apache License 2.0
-- **取用文件**：`lib/net48/zxing.dll` → 本仓库 `src/GeZi.Core/lib/ZXing/zxing.dll`（532 KB）
+- **取用文件**：上游 `lib/net48/zxing.dll`（532 KB）→ 本仓库 `src/GeZi.Providers/lib/ZXing/zxing.dll`（**134 KB，裁剪编译**）
 - **用途**：把图片中的二维码解码成文本（夸克分享有时只给二维码图片、不给链接）。
+- **修改说明**：只保留二维码解码路径——移除一维码（OneD）、Aztec、DataMatrix、MaxiCode、
+  PDF417、IMB 及全部 Writer/Encoder，并把 `MultiFormatReader` 改写为 QR 专用。
+  裁剪后的源码与构建方式见 `tools/ZXingTrimmed/` 与 `src/GeZi.Providers/lib/ZXing/README.md`。
 
-> 本项目**未修改** ZXing.Net 的源代码，仅以二进制程序集形式引用。
 > 该 DLL 以普通程序集引用（非 NuGet 包）随仓库分发，以保证「零 NuGet、可离线构建」。
 
 ---
 
-## 2. OpenSSL
+## 2. BoringSSL
 
-- **版本**：3.5.7
-- **版权**：Copyright © 1998-2026 The OpenSSL Project Authors. Copyright © 1995-1998 Eric A. Young, Tim J. Hudson.
-- **项目地址**：<https://www.openssl.org/>
+- **版本**：`f825229`（2026-12-18 快照）
+- **版权**：Copyright © 2014-2026 The BoringSSL Authors
+- **项目地址**：<https://boringssl.googlesource.com/boringssl/>
 - **许可证**：Apache License 2.0
-- **位置**：`src/GeZi.Core/lib/OpenSSL/libssl-3-x64.dll`、`libcrypto-3-x64.dll`
-- **用途**：**扫码登录换登录态**与**账号昵称/头像**这两个请求的 TLS 通道 ——
-  夸克 `pan.quark.cn` 的 ALB 按 TLS ClientHello 指纹过滤（实测只有 OpenSSL 3.5.7 能过），
-  .NET 自带的 SChannel 无法访问该域，因此通过 P/Invoke 直接使用本 OpenSSL。
+- **位置**：`src/GeZi.Core/lib/OpenSSL/ssl.dll`、`crypto.dll`
+- **构建**：本项目用 MSVC 14.44 + CMake/Ninja 从官方源码 Release 构建（x64 动态库，未改源码）。
+- **用途**：四家网盘全部 HTTPS 的 TLS 通道 —— `pan.quark.cn` 与 `pc-api.uc.cn` 的 ALB
+  按 TLS ClientHello 指纹过滤，.NET 自带的 SChannel 一律被 RST，因此 P/Invoke 直用 BoringSSL。
 
-> 这两个 DLL 取自 CPython 3.13 官方 Windows 发行版（OpenSSL 3.5.7），本项目未作任何修改，
-> 仅从「随 CPython 分发」改为「随本程序直接分发」。
+> 2026-12-20 前的版本用 OpenSSL 3.5.7（取自 CPython 官方发行版，9.6 MB）。
+> 换成 BoringSSL 后体积降到 3.0 MB，四网盘握手实测全部通过。
 
 ---
 
@@ -65,14 +70,10 @@
 - .NET Framework 是 **Windows 操作系统的组成部分**，随系统提供，不随本仓库分发。
 - 用户若未安装，Windows 会提示并引导安装（见 README 的「系统要求」）。
 
-### 4.2 Microsoft Visual C++ 运行时（vcruntime140.dll / vcruntime140_1.dll）
+### 4.2 Microsoft Visual C++ 运行时
 
-- **位置**：`src/GeZi.Core/lib/OpenSSL/vcruntime140.dll`、`vcruntime140_1.dll`
-- **来源**：与 OpenSSL DLL 同源（CPython 官方 Windows 发行版自带）
-- **用途**：OpenSSL 运行所需的 C 运行时库
-- **许可**：受 Microsoft 的 Visual Studio 可再分发组件条款约束
-  （<https://visualstudio.microsoft.com/license-terms/>）。
-  本项目按「可再分发」条款随 OpenSSL 一并分发，未作修改。
+- **不再分发**：BoringSSL 用 `/MT`（静态 CRT）构建，`ssl.dll` / `crypto.dll`
+  只依赖 `KERNEL32.dll` / `WS2_32.dll`，用户机器无需安装 VC++ 可再发行组件。
 
 ---
 
@@ -326,3 +327,48 @@
 > 本项目**未修改** WebView2 的源代码，仅以二进制程序集形式引用。
 
 **MIT 许可证要点**：允许商业使用、修改、分发，需保留版权声明与许可声明。
+
+---
+
+## 7. LiteDB
+
+- **许可证**：MIT
+- **版本**：5.0.21
+- **项目地址**：<https://github.com/litedb-org/LiteDB>
+- **NuGet**：<https://www.nuget.org/packages/LiteDB>
+- **版权**：Copyright (c) 2014-2022 Mauricio David
+- **用途**：账号仓库（账号元数据 + 密钥引用，单文件文档库）
+- **分发形式**：`lib/net48/LiteDB.dll`（取自包的 `lib/net45` 资产，**二进制固化，不走 PackageReference**）
+
+**依赖**：仅 `System.Buffers`（项目已在 `lib/net48/System.Buffers.dll` 固化引用，版本 4.6.x ≥ LiteDB 要求的 4.5.1）。
+
+> 本项目**未修改** LiteDB 的源代码，仅以二进制程序集形式引用。
+> 该 DLL 随发布包分发，用户无需联网下载。
+
+**MIT 许可证全文要点**：允许商业使用、修改、分发，需保留版权声明与许可声明。
+
+```
+The MIT License (MIT)
+
+Copyright (c) 2014-2022 Mauricio David
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+

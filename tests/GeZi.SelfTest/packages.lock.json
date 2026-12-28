@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "dependencies": {
+    ".NETFramework,Version=v4.8": {
+      "gezi.application": {
+        "type": "Project",
+        "dependencies": {
+          "GeZi.Core": "[2.5.0, )"
+        }
+      },
+      "gezi.core": {
+        "type": "Project"
+      },
+      "gezi.downloadengine": {
+        "type": "Project",
+        "dependencies": {
+          "GeZi.Core": "[2.5.0, )"
+        }
+      },
+      "gezi.providers": {
+        "type": "Project",
+        "dependencies": {
+          "GeZi.Core": "[2.5.0, )"
+        }
+      }
+    },
+    ".NETFramework,Version=v4.8/win-x64": {}
+  }
+}

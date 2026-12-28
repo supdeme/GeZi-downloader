@@ -1,15 +1,4 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.IO;
@@ -25,21 +14,7 @@ using GeZi.Providers.Qr;
 using GeZi.Services;
 namespace GeZi
 {
-    /// <summary>
-    /// 本机播放器探测（**只管 VLC**）。
-    /// 为什么需要它：边下边播依赖**外部播放器**打开一个"还没下完"的文件。
-    /// 而能否播得起来，除了格式之外还取决于播放器的**文件共享模式** ——
-    /// VLC 用 <c>FileShare.ReadWrite</c> 打开，与我们写盘互不干扰；
-    /// 部分播放器只要只读共享，会让我们后续写盘失败。
-    /// 🚨 **不探测 mpv / PotPlayer**。
-    ///   原因：全项目只对 VLC 做过参数适配（`ShellLaunch` 里给 VLC 加
-    ///   `--started-from-file`，与资源管理器右键行为对齐；其它播放器不认这个参数），
-    ///   用其它播放器可能出现行为不一致的 bug → 索性**只认 VLC**，
-    ///   不给用户"还能用 mpv"的预期。
-    ///   （历史实现曾探测 VLC → mpv → PotPlayer，已按下述只留 VLC。）
-    /// 探测顺序：注册表 App Paths → 常见安装目录 → PATH。
-    /// 全部失败返回 null，由调用方回退到"系统默认程序"。
-    /// </summary>
+    /// <summary>本机播放器探测（**只管 VLC**）。</summary>
     internal static class PlayerLocator
     {
         internal sealed class Player
@@ -49,10 +24,33 @@ namespace GeZi
             public bool Recommended; // 保留字段（现在恒为 true，只探测 VLC）
         }
 
-        /// <summary>探测 VLC。没找到返回 null。</summary>
+        // 2026-12-20：CanPlay 每任务问 VLC，FindVlc 扫注册表+各盘，上百行卡 UI；缓存首查，重装/重检→Invalidate 清。
+        private static readonly object CacheGate = new object();
+        private static bool _cached;
+        private static Player _value;
+
+        /// <summary>探测 VLC（结果缓存）。</summary>
         public static Player Find()
         {
-            return FindVlc();
+            lock (CacheGate)
+            {
+                if (!_cached)
+                {
+                    _value = FindVlc();
+                    _cached = true;
+                }
+                return _value;
+            }
+        }
+
+        /// <summary>清掉缓存，下次 Find 重新探测（用户装了 VLC 之后点「重新检测」用）。</summary>
+        public static void Invalidate()
+        {
+            lock (CacheGate)
+            {
+                _cached = false;
+                _value = null;
+            }
         }
 
         /// <summary>VLC —— 唯一支持的播放器：格式全，且以 FileShare.ReadWrite 打开文件。</summary>
@@ -63,12 +61,10 @@ namespace GeZi
             return p == null ? null : new Player { Name = "VLC", ExePath = p, Recommended = true };
         }
 
-        /// <summary>
-        /// 三路探测：注册表 App Paths → 常见安装目录（含 32 位重定向）→ PATH。
-        /// </summary>
+        /// <summary>三路探测：注册表 App Paths → 常见安装目录（含 32 位重定向）→ PATH。</summary>
         private static string Probe(string exeName, string relX64, string relX86)
         {
-            // ① 注册表 App Paths —— 安装程序正规登记的位置，最可靠
+            // App Paths：安装登记，最可靠
             foreach (var root in new[] { @"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\" + exeName,
                                          @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths\" + exeName })
             {
@@ -83,11 +79,11 @@ namespace GeZi
                 }
                 catch
                 {
-                    // 注册表读不到（权限或键不存在）就试下一个 App Paths 根；三路都失败时返回 null，调用方回退系统默认程序
+                    // 读不到（权限/缺键）试下一根；三路败→null，回退系统默认
                 }
             }
 
-            // ② 常见安装目录
+            // 安装目录
             foreach (var baseDir in new[]
                      {
                          Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
@@ -105,12 +101,12 @@ namespace GeZi
                     }
                     catch
                     {
-                        // 某个安装目录不可访问就跳过它，后面的 PATH 探测仍会兜底
+                        // 不可访问则跳过，PATH 兜底
                     }
                 }
             }
 
-            // ③ PATH —— 便携版 / 解压版常这么装
+            // PATH：便携/解压版
             try
             {
                 string pathVar = Environment.GetEnvironmentVariable("PATH") ?? "";
@@ -124,13 +120,13 @@ namespace GeZi
                     }
                     catch
                     {
-                        // 这个 PATH 目录拼接或存在性检查失败就跳过，继续下一个目录
+                        // 失败则跳过，试下一目录
                     }
                 }
             }
             catch
             {
-                // PATH 整体读不到时返回 null，由调用方回退系统默认程序
+                // 读不到→null，回退系统
             }
 
             return null;

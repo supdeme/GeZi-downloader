@@ -1,15 +1,4 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Collections.Generic;
@@ -20,29 +9,11 @@ using GeZi.Providers.Shared;
 
 namespace GeZi
 {
-    /// <summary>
-    /// 一条收藏。
-    /// <para>
-    /// 收藏有两种（用户 2026-11-15 提的需求）：
-    /// <list type="bullet">
-    /// <item><b>收藏链接</b>：在链接输入框里右键「收藏链接」——
-    ///       存下这个分享的网盘 / 分享 ID / 提取码 / 起始目录，
-    ///       点收藏列表里的它就能重新解析。</item>
-    /// <item><b>收藏文件</b>：在解析出来的文件列表里右键「收藏文件」——
-    ///       在上面的基础上多存了文件名与它在分享内的相对目录，
-    ///       点开时直接定位到那个文件。</item>
-    /// </list>
-    /// </para>
-    /// <para>
-    /// ⚠️ 与 <see cref="HistoryStore"/>（state.json）**分开存**（<c>GeZi.favorites.json</c>）：
-    /// state.json 里是用户的历史 / 未完成任务（敏感，含可换链的 Token），
-    /// 收藏是「我手动留下的东西」，坏掉时不该牵连任务记录；反过来任务记录坏掉也不该丢收藏。
-    /// </para>
-    /// </summary>
+    /// <summary>一条收藏。 收藏有两种（用户 2026-11-15 提的需求）： 收藏链接：在链接输入框里右键「收藏链接」—— 存下这个分享的网盘 / 分享 ID / 提取码 / 起始目录， 点收藏列表里的它就能重新解析。</summary>
     [DataContract]
     public sealed class FavoriteEntry
     {
-        /// <summary>网盘序号（<c>PanKind</c>：0 夸克 / 1 UC / 2 阿里 / 3 迅雷）。</summary>
+        /// <summary>网盘序号（PanKind：0 夸克 / 1 UC / 2 阿里 / 3 迅雷）。</summary>
         [DataMember(Order = 1)] public int PanKind { get; set; }
 
         /// <summary>分享 ID（夸克 / UC 是 pwd_id，迅雷是 share_id，阿里的 share_id）。</summary>
@@ -72,35 +43,20 @@ namespace GeZi
         /// <summary>收藏时的时间戳（Ticks，排序与去重用）。</summary>
         [DataMember(Order = 10)] public long TimeTicks { get; set; }
 
-        /// <summary>
-        /// 收藏的是文件时，它的 fid（收藏链接时为空）。
-        /// <para>
-        /// fid 比文件名可靠：文件名可能被改、可能被规范化（去非法字符），
-        /// 而 fid 在同一个分享里是稳定的 —— 定位时先按 fid 找，找不到再按名字。
-        /// </para>
-        /// </summary>
+        /// <summary>收藏的是文件时，它的 fid（收藏链接时为空）。</summary>
         [DataMember(Order = 11)] public string Fid { get; set; }
 
-        /// <summary>
-        /// 这条收藏指向的分享**是否还有效**（0 未知 / 1 有效 / 2 失效）。
-        /// <para>
-        /// 收藏的是某个**文件**时，失效判断针对它所在的**分享**——
-        /// 我们只做分享级的轻量探测（换一次凭证），不做文件级请求。
-        /// </para>
-        /// </summary>
+        /// <summary>这条收藏指向的分享**是否还有效**（0 未知 / 1 有效 / 2 失效）。</summary>
         [DataMember(Order = 12)] public int Validity { get; set; }
 
         /// <summary>上面那次结论的时刻（"yyyy-MM-dd HH:mm:ss"），用来做缓存有效期。</summary>
         [DataMember(Order = 13)] public string ValidityAt { get; set; }
+
+        /// <summary>失效判据版本：2 起才把「失效」结论当可信缓存（旧版本误标过）。</summary>
+        [DataMember(Order = 14)] public int ValidityVersion { get; set; }
     }
 
-    /// <summary>
-    /// 「收藏」的本地存储（<c>GeZi.favorites.json</c>）。
-    /// <para>
-    /// 写法照抄 <see cref="AdvisorStore"/>：临时文件 + <c>File.Replace</c> 原子替换，
-    /// 读不动就把坏文件改名留档、重新开始 —— 绝不牵连用户任务记录。
-    /// </para>
-    /// </summary>
+    /// <summary>「收藏」的本地存储（GeZi.favorites.json）。</summary>
     internal static class FavoriteStore
     {
         /// <summary>最多保留多少条收藏（超出丢最旧的）。</summary>
@@ -161,15 +117,7 @@ namespace GeZi
             return new State { Items = new List<FavoriteEntry>() };
         }
 
-        /// <summary>
-        /// 清洗收藏里的脏数据：切掉分享 ID 尾巴的 http…，并按 URL 域名修正 PanKind。
-        /// <para>
-        /// 2026-12-05：旧 <c>ShareUrlParser</c> 会把后一条链接的 <c>https</c> 吞进 ID，
-        /// 于是同一链接收藏两次变两条、且拼出来的链接解析不了。
-        /// 这里把 ID 修正回来；域名也顺手修正（阿里分享被当成夸克拼成 pan.quark.cn 时，
-        /// 用户点开就会报「链接已失效」）。
-        /// </para>
-        /// </summary>
+        /// <summary>清洗收藏里的脏数据：切掉分享 ID 尾巴的 http…，并按 URL 域名修正 PanKind。</summary>
         private static void SanitizeItems(List<FavoriteEntry> items)
         {
             if (items == null) return;
@@ -194,10 +142,6 @@ namespace GeZi
                 if (it == null) continue;
 
                 // 2026-12-05（用户方案）：**Url 是事实源**。
-                // 原来这里反过来用 kind+ShareId 重建 Url，等于拿「可能已经错的 ID」
-                // 覆盖「用户当时能打开的链接」，一直修不回来。
-                // 现在只要 Url 能解析出 share id，就用它覆盖 kind / ShareId / 提取码，
-                // 并**保留原始 Url 個字**（不再重建）。
                 if (!string.IsNullOrEmpty(it.Url))
                 {
                     int byUrl = KindOfHost(it.Url);
@@ -234,6 +178,10 @@ namespace GeZi
             if (u.Contains("xunlei.com")) return 3;
             if (u.Contains("drive.uc.cn")) return 1;
             if (u.Contains("pan.quark.cn")) return 0;
+            if (u.Contains("139.com")) return 4;
+            if (u.Contains("pan115.com") || u.Contains("pan115.cn") || u.Contains("400gb.com")) return 5;
+            if (u.Contains("189.cn")) return 6;
+            if (u.Contains("mypikpak.com")) return 7;
             return -1;
         }
 
@@ -258,13 +206,7 @@ namespace GeZi
             }
         }
 
-        /// <summary>
-        /// 保存收藏。返回 false = 没写成功（只读目录/磁盘满/权限）。
-        /// <para>
-        /// 🚨 2026-12-04（T27）：原来失败是**完全静默**的 —— 用户点「收藏」界面显示成功，重启后列表空掉。
-        /// 现在失败写 LogStore，返回值交给调用方，不再假装成功。
-        /// </para>
-        /// </summary>
+        /// <summary>保存收藏。返回 false = 没写成功（只读目录/磁盘满/权限）。</summary>
         private static bool Save(State s)
         {
             Exception err;
@@ -300,9 +242,7 @@ namespace GeZi
             }
         }
 
-        /// <summary>
-        /// 加一条收藏。<b>同一个分享里的同一个东西不重复加</b>。
-        /// </summary>
+        /// <summary>加一条收藏。同一个分享里的同一个东西不重复加。</summary>
         /// <returns>true = 新加的；false = 已经收藏过了。</returns>
         public static bool Add(FavoriteEntry entry)
         {
@@ -330,7 +270,7 @@ namespace GeZi
             }
         }
 
-        /// <summary>删掉一条收藏（按内容匹配，与 <see cref="Add"/> 的去重判据一致）。</summary>
+        /// <summary>删掉一条收藏（按内容匹配，与 的去重判据一致）。</summary>
         public static bool Remove(FavoriteEntry entry)
         {
             if (entry == null) return false;
@@ -356,13 +296,7 @@ namespace GeZi
             }
         }
 
-        /// <summary>
-        /// 给某条收藏改显示名（用户在收藏夹里右键「重命名」用）。
-        /// <para>
-        /// 只改 <c>Name</c>；<c>ShareId</c> / <c>RelDir</c> / <c>Fid</c> 一律不动 ——
-        /// 那是「这条收藏指向哪个东西」的身份，改了就定位不到了。
-        /// </para>
-        /// </summary>
+        /// <summary>给某条收藏改显示名（用户在收藏夹里右键「重命名」用）。</summary>
         /// <returns>真的改到并写盘了才返回 true。</returns>
         public static bool Rename(FavoriteEntry entry, string newName)
         {
@@ -381,10 +315,6 @@ namespace GeZi
                     if (it.IsFile != entry.IsFile) continue;
                     if (!string.Equals(it.RelDir ?? "", entry.RelDir ?? "", StringComparison.Ordinal)) continue;
                     // ⚠️ 这里要拿 **改名前的旧名字** 一起匹配。
-                    //   Add 的去重键是「网盘 + 分享 + 是否文件 + 目录 + **名字**」，
-                    //   所以同一个分享可以存在「名字不同」的两条收藏
-                    //   （例如：先把历史记录改了名，再收藏一次，就会多出一条）。
-                    //   只按前四项匹配会把**两条一起改名** —— 用户只想改其中一条。
                     if (!string.Equals(it.Name ?? "", entry.Name ?? "", StringComparison.Ordinal)) continue;
                     it.Name = name;
                     changed = true;
@@ -395,25 +325,13 @@ namespace GeZi
             }
         }
 
-        /// <summary>
-        /// 一条收藏的「失效结论」的键。
-        /// <para>
-        /// 同一个分享下可以存在多条收藏（收藏的是不同文件、或改了名又收藏一次），
-        /// 它们共享同一个分享，所以**探测一次、结论共用**。
-        /// </para>
-        /// </summary>
+        /// <summary>一条收藏的「失效结论」的键。</summary>
         public static string ValidityKey(int panKind, string shareId)
         {
             return panKind + "|" + (shareId ?? "");
         }
 
-        /// <summary>
-        /// 把一批「分享是否还有效」的结论落盘（0 未知 / 1 有效 / 2 失效）。
-        /// <para>
-        /// 与 <see cref="HistoryStore.SetShareValidity"/> 同一套做法：一批结论只写一次盘，
-        /// 免得打开一次收藏面板就把 favorites.json 重写十几遍。
-        /// </para>
-        /// </summary>
+        /// <summary>把一批「分享是否还有效」的结论落盘（0 未知 / 1 有效 / 2 失效）。</summary>
         public static void SetValidity(IDictionary<string, int> results)
         {
             if (results == null || results.Count == 0) return;
@@ -429,9 +347,10 @@ namespace GeZi
                         if (it == null) continue;
                         int v;
                         if (!results.TryGetValue(ValidityKey(it.PanKind, it.ShareId), out v)) continue;
-                        if (it.Validity == v && !string.IsNullOrEmpty(it.ValidityAt)) continue;
+                        if (it.Validity == v && it.ValidityVersion >= 2 && !string.IsNullOrEmpty(it.ValidityAt)) continue;
                         it.Validity = v;
                         it.ValidityAt = now;
+                        it.ValidityVersion = 2;
                         changed = true;
                     }
                     if (changed) Save(st);

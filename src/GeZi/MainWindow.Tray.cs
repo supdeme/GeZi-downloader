@@ -1,19 +1,6 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 // ---- 本文件是 MainWindow 的 partial 之一（代码规范化拆分，2026-10-24） ----
-// 成员按功能归组，全部成员声明在同一 partial 类里，作用域与拆分前完全一致。
-// 职责：托盘、迷你窗、窗口边框与关闭
 
 using System;
 using System.Collections.Generic;
@@ -62,16 +49,6 @@ namespace GeZi
     public partial class MainWindow : Window
     {
 
-        // ---------------- 窗口关闭 / 托盘驻留 ----------------
-        // 2026-10-02 曾整套删掉"关闭到托盘"：那时点 × 就隐藏，但**没有可发现的
-        // 退出入口**，用户以为关了其实还在跑，再点 exe 又因为找不到可见窗口而"什么都不弹"。
-        // 用户要求加回后台功能 + 小窗，并明确了行为：
-        //   「第一次时会询问用户，然后可以选择最小化托盘或者是直接关闭程序，
-        //     并且在这个弹窗的右下角可以勾选此后不再提示，在设置中可以修改」。
-        // 所以现在的语义是：`AppSettings.OnCloseButton` 决定 ——
-        //   Ask（默认，只问一次）→ 弹询问框，勾了「不再提示」就把选择写进设置；
-        //   MinimizeToTray → 隐藏到托盘（下载继续）；
-        //   Exit → 真退出。
         // ⚠️ 无论哪种模式，**托盘右键菜单里必须有「退出」**，这是唯一不会被误解的出口。
 
         private void OnWindowClosing(object sender, CancelEventArgs e)
@@ -104,8 +81,6 @@ namespace GeZi
                 if (dontAsk)
                 {
                     // 勾了「此后不再提示」→ 记住这次的选择（设置页里还能改回来）。
-                    // ⚠️ 只改这一个字段 + 落盘，**不要**走 ApplySettings()：
-                    //    那会重读所有控件、重建调度器、还打一行"设置已生效"，纯属副作用。
                     _settings.OnCloseButton = action;
                     try { SettingsStore.Save(_settings); } catch { /* SettingsStore.Save 内部整段 try/catch，失败只写 LastError、从不外抛；关闭行为本次已在内存生效，设置页也能改回来。 */ }
                     try { LoadSettingsToUi(); } catch { /* 要记的选择上一行已经落盘；这里只是把设置页控件刷一遍，失败不影响已保存的值。 */ }
@@ -122,8 +97,8 @@ namespace GeZi
                 return;
             }
 
-            // 直接退出：若还有任务在跑，先问一句（避免误关）
-            if (_batchRunning)
+            // 直接退出：列表里还有活任务才问。
+            if (HasLiveTaskRows())
             {
                 var r = AppDialog.Show(this,
                     "还有下载任务正在运行，确定要退出吗？\n（退出会中断本次下载，已下部分会保留，下次可续传。）",
@@ -142,12 +117,33 @@ namespace GeZi
         }
 
 
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetProcessWorkingSetSize(IntPtr hProcess, IntPtr dwMinimumWorkingSetSize, IntPtr dwMaximumWorkingSetSize);
+
+        /// <summary>2026-12-26：隐藏/最小化时把工作集还给系统（大厂常用；私有内存不变，任务管理器「内存」列会明显下降）。</summary>
+        private void TrimWorkingSet()
+        {
+            try
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+                SetProcessWorkingSetSize(System.Diagnostics.Process.GetCurrentProcess().Handle,
+                    new IntPtr(-1), new IntPtr(-1));
+            }
+            catch
+            {
+                // 裁剪失败只是内存数字不好看，不影响下载与托盘
+            }
+        }
+
         /// <summary>隐藏到托盘（窗口 Hide，进程与下载继续）。</summary>
         private void HideToTray()
         {
             try
             {
                 Hide();
+                TrimWorkingSet();
                 // 隐藏时把日志刷新降频：没人在看，200ms 一次的布局重排纯属浪费。
                 // 队列仍在攒（不丢日志），恢复显示时会一次性刷出来。
                 if (_logFlushTimer != null)
@@ -167,7 +163,7 @@ namespace GeZi
         }
 
 
-        /// <summary>把主窗从托盘/最小化状态拉起来。也被"再点一次 exe"的跨进程消息调用。</summary>
+        /// <summary>把主窗从托盘/最小化状态拉起来。</summary>
         private void RestoreFromTray()
         {
             try
@@ -197,8 +193,6 @@ namespace GeZi
         {
             _exiting = true;
             // 🚨 ThemeManager.ThemeChanged 是**静态**事件，订阅者会被它一直抓着。
-            // 不解绑的话：静态事件根 → 这个 MainWindow 的委托 → 整个可视树，
-            // 窗口关了也回收不掉（关窗后仍能收到主题通知，然后往一个已关闭的窗口上 BeginInvoke）。
             try { ThemeManager.ThemeChanged -= OnThemeChangedRedrawTray; } catch { }
             try { _tray?.Dispose(); _tray = null; } catch { /* 退出路径释放托盘图标；TrayIcon.Dispose 内部每步都自带 catch，后面还有 Close/Shutdown，图标随进程退出被系统清掉。 */ }
             try { CloseMiniWindow(); } catch { /* 关小窗失败不影响主窗关闭；MiniWindow.Shutdown 本身也只停定时器/解事件，小窗句柄随进程退出释放。 */ }
@@ -224,11 +218,15 @@ namespace GeZi
                 _tray.SetMiniVisible(false);
                 _tray.SetAllPaused(false);
                 // 主题切换后托盘图标要重画（图标是一次性渲染的位图，不会自动跟资源字典变）。
-                // ⚠️ ThemeChanged 在 ThemeManager 里是**同步**触发的（用户在设置页点单选钮 = UI 线程），
-                //    但**跟随系统**模式下是 SystemEvents 线程触发的 → ThemeManager 已经切回 UI 线程，
-                //    这里再保一道 Dispatcher，别赌调用方。
                 ThemeManager.ThemeChanged -= OnThemeChangedRedrawTray;
                 ThemeManager.ThemeChanged += OnThemeChangedRedrawTray;
+                // 2026-12-26（issue #28）：Win10 托盘初始化偶发竞态——Loaded 时刚加的图标
+                // 可能被资源管理器刷新通知区域时吞掉；稍后再重设一次 Visible + 图标。
+                Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,
+                    new Action(() =>
+                    {
+                        try { _tray?.RefreshIcon(); } catch { /* 托盘重设失败不影响下载 */ }
+                    }));
             }
             catch (Exception ex)
             {
@@ -278,11 +276,24 @@ namespace GeZi
                 }
                 else
                 {
-                    // 首次打开：贴到工作区右下角，不挡中间
+                    // 2026-12-20：首次打开贴工作区右下角，与屏幕边缘各留 16px。
+                    // 原来写死 -360/-260，右边实际空了 88px，而且窗口高度变了就对不齐。
                     var wa = SystemParameters.WorkArea;
                     _mini.WindowStartupLocation = WindowStartupLocation.Manual;
-                    _mini.Left = wa.Right - 360;
-                    _mini.Top = wa.Bottom - 260;
+                    _mini.Left = wa.Right - 288;
+                    _mini.Top = wa.Bottom - 300;
+                    _mini.SizeToContent = SizeToContent.Height;
+                    // Show 之后才知道真实高度（SizeToContent），再对齐一次底边。
+                    _mini.ContentRendered += (s2, e2) =>
+                    {
+                        try
+                        {
+                            var area = SystemParameters.WorkArea;
+                            _mini.Left = area.Right - _mini.ActualWidth - 16;
+                            _mini.Top = area.Bottom - _mini.ActualHeight - 16;
+                        }
+                        catch { }
+                    };
                 }
                 _miniLeft = _mini.Left;
                 _miniTop = _mini.Top;
@@ -317,9 +328,7 @@ namespace GeZi
         }
 
 
-        // 用 WindowChrome 去掉了系统边框，所以拖拽/双击最大化要自己接。
         // 注意：窗口按钮本身标了 WindowChrome.IsHitTestVisibleInChrome=True，
-        // 它们的 Click 不会被下面的 MouseLeftButtonDown 吞掉。
 
         private void OnTitleBarDrag(object sender, MouseButtonEventArgs e)
         {

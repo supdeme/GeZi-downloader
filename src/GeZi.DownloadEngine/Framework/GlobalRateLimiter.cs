@@ -1,23 +1,4 @@
 // GeZi 鸽子下载器
-// Copyright (C) 2026 GeZi contributors
-// SPDX-License-Identifier: AGPL-3.0-or-later
-//
-// 全局限速器：所有分片共享同一个令牌桶。
-//
-// 为什么需要它（2026-11-21 实测）：
-//   原来的限速是「每片均分」——总限速 ÷ 并发数，每个分片各自一个令牌桶，
-//   额度**互不借用**（DownloadConfiguration.MaximumSpeedPerChunk）。
-//   用户设 20MB/s、512 并发时，等于每片限 40KB/s：
-//     · 网络给不了 40KB/s 的分片，它那份额度就白白浪费；
-//     · 跑得快的分片也用不了别人的额度；
-//   于是总速永远低于设定值。实测：设 10MB/s → 稳跑 10（网络正好能给）；
-//   设 20MB/s → 只有 5~6；设 50MB/s → 只有 7~8。设定值形同虚设。
-//
-//   改成全局令牌桶后，设定值是真正意义上的**总速率**：跑得快的分片会把
-//   慢分片闲置的额度吃掉，总速贴着设定值走。
-//
-// 突发容量取 1.5 秒的额度：太小会让 1024 并发下的每次读都排队，
-// 太大则开头会先冲一段，容易把服务端的风控惹出来。
 
 using System;
 using System.Diagnostics;
@@ -26,9 +7,7 @@ using System.Threading.Tasks;
 
 namespace GeZi.DownloadEngine.Framework
 {
-    /// <summary>
-    /// 全局限速器（令牌桶）。所有分片共享一个实例。
-    /// </summary>
+    /// <summary>全局限速器（令牌桶）。所有分片共享一个实例。</summary>
     internal sealed class GlobalRateLimiter
     {
         private static readonly GlobalRateLimiter _instance = new GlobalRateLimiter();
@@ -57,9 +36,7 @@ namespace GeZi.DownloadEngine.Framework
             _lastTicks = Stopwatch.GetTimestamp();
         }
 
-        /// <summary>
-        /// 设置总速率。<paramref name="bytesPerSecond"/> ≤ 0 表示不限速。
-        /// </summary>
+        /// <summary>设置总速率。 ≤ 0 表示不限速。</summary>
         public void SetRate(long bytesPerSecond)
         {
             lock (_gate)
@@ -78,9 +55,7 @@ namespace GeZi.DownloadEngine.Framework
             get { lock (_gate) return _rate; }
         }
 
-        /// <summary>
-        /// 为 <paramref name="bytes"/> 字节申请许可。不限速时直接返回。
-        /// </summary>
+        /// <summary>为 字节申请许可。不限速时直接返回。</summary>
         public async Task AcquireAsync(int bytes, CancellationToken cancel)
         {
             if (bytes <= 0) return;

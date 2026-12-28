@@ -1,0 +1,1075 @@
+<UserControl x:Class="GeZi.SettingsPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:GeZi"
+             FontFamily="{StaticResource AppFontFamily}"
+             TextOptions.TextFormattingMode="Display"
+             UseLayoutRounding="True">
+                    <!-- 与登录页同一处修正：ScrollViewer 默认 Left 会让内层对齐失效，
+                         必须显式 Stretch；内层去掉 MaxWidth 才能真正撑满。 -->
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,10,0"
+                                  HorizontalContentAlignment="Stretch">
+                        <!-- 2026-11-04：外边距 24 → 16,14，副标题间距 18 → 12，
+                             配合用户要求「一整页直接包含所有设置，不要滚动条」。 -->
+                        <StackPanel Margin="20,18,20,14" HorizontalAlignment="Stretch">
+
+                            <TextBlock Text="设置" Style="{StaticResource PageTitleText}" Margin="0,0,0,4"/>
+                            <TextBlock Text="所有改动即时生效，无需保存"
+                                       Style="{StaticResource TertiaryText}" Margin="0,0,0,16"/>
+
+                            <!-- ============ 多网盘账号（UC / 阿里 / 迅雷） ============
+                                 ⚠️ 位置：**必须放在最前面**。
+                                 原来放在两列网格之后，而设置页的设计目标是"一屏放下不滚动"，
+                                 结果它被挤到可视区外 —— 用户打开设置页根本看不到（实测反馈）。
+                                 放这里 = 打开设置页第一眼就是它。
+                                 落盘时与夸克 Cookie 一样走 DPAPI 加密（见 SettingsStore）。
+                                 ⚠️ 下面的 TextBox 命名被 ApplySettings 直接读取，改名要同步。 -->
+                            <!-- 2026-11-01：去掉 MaxWidth，撑满可用宽度。 -->
+                            <!-- 2026-11-01（用户拍板）：设置页这块「多网盘账号」整块删除。
+                                 登录页已成为四家网盘的唯一入口，这里再放一份控件会造成
+                                 x:Name 重复（编译报 CS0102），且用户要改两次才生效。 -->
+
+                                <!-- ════════════════════════════════════════════════════════════
+                                    设置页改为「一页平铺，不滚动」
+                                    改前：5 个分类 Tab（外观 / 下载 / 窗口 / 存储 / 高级），
+                                           一次只看一类，找设置要切来切去。
+                                    改后：去掉分类 Tab，所有设置项**一页两列排平**，
+                                           默认窗口尺寸（1240×780）下一屏看完、不需要滚动。
+                                           共 6 张卡：个性化 / 下载与网络 / 窗口与后台 /
+                                           存储 / 分片与缓存 / 播放器（原「高级」Tab 拆为后两张）。
+                                    布局 = 两列各自堆叠（不是 Grid 行对齐）：
+                                    行对齐会让「矮卡」浪费整行高度（存储卡 100 vs 窗口卡 210），
+                                    列堆叠把高度差留在列内消化，两列总高 592 / 575，取大 592。
+                                     ════════════════════════════════════════════════════════════ -->
+                                <!-- 🚨🚨 2026-11-02 结构性重设计（用户第二次说「设置页特别丑」）。 -->
+                                <!-- 上一轮我只把「存储」卡在两列之间搬来搬去、把 VLC 三行压成一行、 -->
+                                <!-- 间距 14→12 —— 那都是**微调**，没有动信息架构，所以还是丑。 -->
+                                <!-- 现在改成 **单列 + 分区式**（Chrome / VS Code / Notion 的做法）： -->
+                                <!--   · 放弃两列：两列必然出现「哪列短」，单列彻底消灭这个问题； -->
+                                <!--   · MaxWidth=760 居中：大屏上不会把一行拉得太宽，读起来更舒服； -->
+                                <!--   · 卡片 → 分区：去掉 12px 圆角 + 阴影 + 18px 内边距， -->
+                                <!--     改成「分区标题 + 设置行 + 极淡分隔线」，密度和层级都更干净。 -->
+                                <!-- 2026-11-02：Center 会让整块内容浮在页面中央、左侧留一大片空，
+                                         看起来像"没对齐"。大厂设置页是**左对齐 + 最大宽度限制**
+                                         （Chrome 设置页内容从左侧固定起点开始，只是不撑满超宽屏）。
+                                         所以用 Stretch + MaxWidth：窄屏吃满、宽屏限宽但**贴左**。 -->
+                                <!-- 2026-11-02（用户反馈「所有选项挤在左侧、右侧大片空白」）：
+                                         上一轮我用 Left + MaxWidth=760 想学大厂「限宽」，
+                                         但本软件窗口宽 1250px，760 只占 60% → 右边空 490px。
+                                         大厂那样做是因为它们的设置页有**两栏内容**或**预览区**，
+                                         我们只有单列表单，限宽纯属浪费。
+                                         现在改成 Stretch 吃满可用宽度，控件宽度自适应。 -->
+                                <!-- ============================================================
+                                     设置页（2026-11-02 第三次重做）
+                                     ============================================================
+                                     前两次都失败了，原因写在下面，别再犯：
+                                       ① 第一次：两列 Grid **行对齐** -> 同行两卡被拉等高，
+                                          矮卡（窗口与后台）下方留 140px 空洞；
+                                       ② 第二次：还是行对齐，只是调了间距 -> 空洞照旧。
+                                     这次的结构（Windows 11 设置页的真实做法）：
+                                       · **单列**：彻底消灭"哪列短"的问题；
+                                       · 每张卡内部是**三栏行**：[标签 200 固定][控件 *][说明 Auto]；
+                                       · 控件统一 280px 宽（原来有的拉满、有的很窄，视觉很乱）；
+                                       · 说明文字放**同一行右侧**，不再用 Margin="120,0,0,0" 硬缩进
+                                         （那个 120 是照 160 宽标签算的，标签一改就全歪）。
+                                     ============================================================ -->
+                                <!-- ============================================================
+                                     设置页（2026-11-02 第四次重做）
+                                     ============================================================
+                                     用户原话：「我要的是你在第三张图的基础上改，你怎么给我改成现在这个丑样」
+                                     —— 第三张图 = **两列卡片**，那个结构是对的，我不该推倒重来。
+
+                                     这次回到两列，只解决第三张图真正的两个问题：
+                                       ① 右列「窗口与后台」比左列矮，下方留 140px 空洞
+                                          → 重新配平：左列「网络与下载 + 存储」，
+                                            右列「窗口与后台 + 外观」，两列高度接近；
+                                       ② 「播放器」卡占整行但内容很少
+                                          → 压成**一行横条**，图标+状态+按钮同排。
+                                     卡片内部保持两栏（标签 160 + 控件 260），
+                                     说明文字做成控件下方的灰色小字，不再单占一栏
+                                     （上一版三栏把控件挤到 280px，右边空一大片）。
+
+                                     🚨 两列都用 * 等宽 + 每张卡 Stretch，窗口变宽一起变宽。
+                                     ============================================================ -->
+                                <!-- 🚨🚨 2026-11-04（第五次重做，这次彻底解决「大片空白」）：
+                                     前四次全部栽在**同一个坑**：用 Grid 行对齐排两列卡片。
+                                     Grid 的行高由该行**最高的那个单元格**决定 ——
+                                     左列「网络与下载」515px，右列「窗口与后台」内容只有 200px，
+                                     于是右列卡片被强行拉到 515px，下方空出 315px 纯白。
+                                     我前几次只是把卡片在两列之间搬来搬去，行对齐没变，空白照旧。
+
+                                     ⇒ 正解：**两列各自独立 StackPanel（列堆叠）**。
+                                        每张卡的高度 = 它自己的内容高度，永远不会被邻居拉伸。
+                                        两列总高靠「卡片分配」配平，不靠 Grid 行。
+                                        Windows 11 设置页、VS Code 设置页都是这个做法。
+                                     ⚠️ 配平：左列 = 网络与下载(515) + 窗口与后台(200) = 715
+                                              右列 = 存储(260) + 外观(280) + 播放器(120) = 680
+                                        「窗口与后台」是下载行为开关，跟「网络与下载」同族，放左列合理。
+                                     ============================================================ -->
+                                <Grid HorizontalAlignment="Stretch">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+
+                                    <!-- ==================== 左列 ==================== -->
+                                    <!-- 🚨🚨 2026-11-04（第六次，这次是「自动配平」而不是硬编码）：
+                                         两列各自独立 Grid，最后一卡所在行用 Height="*" 吃掉剩余空间。
+                                         外层 Grid 的行高 = 两列自然高度的**最大值** → 两列都被拉到同高；
+                                         右列「播放器」在 * 行 → 自动补齐那 14px 差额，**底部严格对齐**。
+                                         优点：不写死任何像素，窗口变宽、字体变化、文案改动都自动跟随。
+                                         ⚠️ 老坑提醒：写了 Grid.Row 就必须数够 RowDefinition，
+                                            否则 WPF 会把越界行塞进最后一行、卡片互相覆盖。 -->
+                                    <Grid Grid.Column="0" Margin="0,0,12,0">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="*"/>
+                                        </Grid.RowDefinitions>
+                                    <!-- ① 网络与下载 -->
+                                    <!-- ① 网络与下载：跨 Row 0-1（用户指定的红框范围）。
+                                         🚨 2026-11-03 修正：原来是 RowSpan="3"（跨到 Row 2），
+                                         但它的内容只有约 500px，而右列三张卡把它撑到 750px →
+                                         卡片下方空出 250px。现在只跨 2 行，
+                                         剩下的 Row 2 左列放「外观」，两列高度自然接近。 -->
+                                    <!-- 🚨 2026-11-04：RowSpan 2 → 1。
+                                         卡片内容只有约 470px，跨两行会被「存储」所在行撑到 570px
+                                         → 底部空出 100px（用户反复指出的「大片空白」）。
+                                         现在只占 Row 0，高度由内容决定；「存储」在 Row 1，
+                                         两列各自堆叠、互不拉伸。 -->
+                                    <Border Grid.Row="0" Style="{StaticResource SettingsCard}"
+                                            Margin="0,0,0,8" HorizontalAlignment="Stretch">
+                                        <StackPanel>
+                                            <Grid Style="{StaticResource SettingsCardHeader}">
+                                                <!-- 🚨 2026-11-08 用户要求：「把滑块往左边挪，让左边与下方的空间对齐」。
+                                                     第一列固定 160 与下方每一行（SettingsRow3 的标签列）完全一致，
+                                                     滑块放第二列并左对齐，于是它的左边缘正好压在下拉框/按钮的左边缘上。
+                                                     不要改回 * / Auto —— 那样滑块会贴到卡片最右侧，和下方控件错位。 -->
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="160"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0" Orientation="Horizontal">
+                                                    <Path Data="{StaticResource IconActivity}" Stretch="Uniform"
+                                                          Width="16" Height="16" VerticalAlignment="Center"
+                                                          Stroke="{DynamicResource TextTertiaryBrush}" StrokeThickness="1.7"/>
+                                                    <TextBlock Text="网络与下载" Style="{StaticResource SettingsCardTitle}"
+                                                               Margin="10,0,0,0"/>
+                                                </StackPanel>
+
+                                                <!-- ============ 速度档位（2026-11-08 新增） ============
+                                                     用户原话：「在这张卡片的红色框位置我希望增加一个滑块选择动画.
+                                                     默认是标准,往右又可以选输出,再选就是超载.原本标准是滑块是白色
+                                                     到输出时变为金色到超载时变为红色.标准模式就是让线程只能选择到
+                                                     最高512,输出模式可以最高到2048,超载模式也是2048」。
+
+                                                     ⚠️ 语义是「**天花板**」不是「预设值」：
+                                                       · 标准 = 最高 512（与改造前行为一致，默认）
+                                                       · 输出 = 最高 1024
+                                                       · 超载 = 最高 2048
+                                                     实际并发仍由「线程设置」里四家网盘各自的值决定，
+                                                     档位只是在上面再夹一道（见 SpeedTier.Clamp）。
+
+                                                     🚨 thumb 的 x:Name 必须全局唯一 ——
+                                                        已有 ModeThumb / FilterThumb / ThemeThumb，这里是 SpeedThumb。
+
+                                                     🚨 thumb 的 Background **故意不绑 DynamicResource**：
+                                                        档位要换颜色（白/金/红），而主题画刷是共享的、可能被冻结，
+                                                        对冻结画刷做 ColorAnimation 会直接抛异常。
+                                                        颜色由 MainWindow.Settings.cs 的 ApplySpeedTierVisual()
+                                                        在代码里赋 new SolidColorBrush 并做 200ms 动画。 -->
+                                                <Grid Grid.Column="1" VerticalAlignment="Center">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border Grid.Column="0" HorizontalAlignment="Left"
+                                                            VerticalAlignment="Center"
+                                                            CornerRadius="8"
+                                                            Background="{DynamicResource SurfaceSunkenBrush}"
+                                                            Padding="3">
+                                                        <Grid local:SegmentedSlider.IsEnabled="True"
+                                                              local:SegmentedSlider.Thumb="{x:Reference SpeedThumb}">
+                                                            <Border x:Name="SpeedThumb" CornerRadius="6"
+                                                                    HorizontalAlignment="Left"
+                                                                    VerticalAlignment="Stretch"
+                                                                    IsHitTestVisible="False"/>
+                                                            <StackPanel Orientation="Horizontal">
+                                                                <RadioButton x:Name="SpeedStandardRadio" Content="标准"
+                                                                             GroupName="SpeedTier"
+                                                                             Checked="OnSpeedTierChanged"
+                                                                             Style="{StaticResource SegmentedRadio}"
+                                                                             AutomationProperties.Name="标准速度档位，最高 512 连接"
+
+                                                                             Margin="0"/>
+                                                                <RadioButton x:Name="SpeedBoostRadio" Content="输出"
+                                                                             GroupName="SpeedTier"
+                                                                             Checked="OnSpeedTierChanged"
+                                                                             Style="{StaticResource SegmentedRadio}"
+                                                                             AutomationProperties.Name="输出速度档位，最高 1024 连接"
+
+                                                                             Margin="2,0,0,0"/>
+                                                                <RadioButton x:Name="SpeedOverloadRadio" Content="超载"
+                                                                             GroupName="SpeedTier"
+                                                                             Checked="OnSpeedTierChanged"
+                                                                             Style="{StaticResource SegmentedRadio}"
+                                                                             AutomationProperties.Name="超载速度档位，最高 2048 连接"
+
+                                                                             Margin="2,0,0,0"/>
+                                                            </StackPanel>
+                                                        </Grid>
+                                                    </Border>
+                                                    <!-- 2026-12-26（用户：「超载的右边增加一个图标，像尺子但不像齿轮，点开手动选择自己是什么盘」；
+                                                         2026-12-26 第十八轮：正方形按钮，放在右方空白居中位置） -->
+                                                    <Button Grid.Column="1" x:Name="DiskMediaBtn" Click="OnDiskMediaClick"
+                                                            Style="{StaticResource ToolButton}"
+                                                            Width="32" Height="32" Padding="0"
+                                                            Margin="0,0,16,0"
+                                                            HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                            ToolTip="手动指定磁盘类型（自动检测 / 固态 / 机械）"
+                                                            AutomationProperties.Name="磁盘类型">
+                                                        <Path Data="{StaticResource IconHardDrive}" Stretch="Uniform"
+                                                              Width="16" Height="16" VerticalAlignment="Center"
+                                                              Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.7"
+                                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                              StrokeLineJoin="Round"/>
+                                                    </Button>
+                                                </Grid>
+                                            </Grid>
+
+                                            <!-- ============ 分区 ①：连接 ============
+                                                 2026-11-04 重排（用户要求）：
+                                                   · 「同时下载任务数」从「机械盘保护」移到这里 ——
+                                                     它是**全局调度器参数**（new DownloadScheduler(ConcurrentTasks)），
+                                                     与磁盘类型完全无关，放机械盘里是错的；
+                                                   · 每行下面的小字说明全部删掉/收进 ToolTip ——
+                                                     用户原话「用户不是傻子不需要这么多字」。 -->
+                                            <!-- 分区标题：3px 竖条 + 小字。
+                                                 🚨 2026-11-04：灰色底块已按用户要求删除（「太丑了」），
+                                                 但纯文字标题会和下面的设置标签混在一起（字号接近）。
+                                                 竖条是**不占额外高度、不用底色**就能建立层次的做法。 -->
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                                <Border Width="3" CornerRadius="1.5" Margin="0,1,8,1"
+                                                        Background="{DynamicResource TextPrimaryBrush}" Opacity="0.22"/>
+                                                <TextBlock Text="连接" FontSize="12" FontWeight="SemiBold"
+                                                           VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                            </StackPanel>
+
+                                            <Grid Style="{StaticResource SettingsRow3}">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="160"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <!-- 🚨 2026-11-07 用户要求（原话）：「我是想让文字本身改成
+                                                     单文件并发连接数——XXXX 介绍文字，这种和下方控件一样的格式」。
+                                                     ⇒ 标签就叫「单文件并发连接数」，说明文字跟「关闭按钮行为」那几行
+                                                     一样**放在控件下方**，不再挤在按钮右边被压成省略号。
+                                                     2026-11-08 用户再要求：标签→「单文件并发连接数」，按钮→「网盘线程设置」。 -->
+                                                <TextBlock Grid.Column="0" Text="单文件并发连接数"
+                                                           Style="{StaticResource SettingsRowLabel}"/>
+                                                <StackPanel Grid.Column="1">
+                                                    <!-- 2026-12-05：按钮换成四段网盘选择器。
+                                                         每段点一下：该段反色（选中）+ 打开该网盘的单家连接数弹窗。
+                                                         高 34 与原按钮一致，行高不变；反色用 TextPrimaryBrush/SurfaceBrush，
+                                                         亮色=黑底白字、暗色=白底深字，两套主题都对比。
+                                                         2026-12-20：四家扩八家 —— 一行八段会把每段压到 32px 放不下字，
+                                                         改成上下两条胶囊（各 4 段），外框圆角/描边/底色/宽度完全沿用，
+                                                         两条之间 8px 行距；GroupName 仍是同一个 PanThreads。 -->
+                                                    <StackPanel HorizontalAlignment="Left">
+                                                                                                                <!-- 2026-12-22（用户）：八段文字 520px 放不下（控件列约 360px，后三家被裁）→
+                                                             每段改网盘 logo 图标（18px），总宽 336px 一行八家全显示；
+                                                             x:Name / GroupName / Checked 事件全沿用，ToolTip 给全名。 -->
+                                                        <Border CornerRadius="8" BorderThickness="1"
+                                                                BorderBrush="{DynamicResource BorderBrushSoft}"
+                                                                Background="{DynamicResource SurfaceBrush}"
+                                                                Height="34" Width="260"
+                                                                HorizontalAlignment="Left">
+                                                            <Grid>
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="*"/>
+                                                                    <ColumnDefinition Width="1"/>
+                                                                    <ColumnDefinition Width="*"/>
+                                                                    <ColumnDefinition Width="1"/>
+                                                                    <ColumnDefinition Width="*"/>
+                                                                    <ColumnDefinition Width="1"/>
+                                                                    <ColumnDefinition Width="*"/>
+                                                                    <ColumnDefinition Width="1"/>
+                                                                    <ColumnDefinition Width="*"/>
+                                                                    <ColumnDefinition Width="1"/>
+                                                                    <ColumnDefinition Width="*"/>
+                                                                    <ColumnDefinition Width="1"/>
+                                                                    <ColumnDefinition Width="*"/>
+                                                                    <ColumnDefinition Width="1"/>
+                                                                    <ColumnDefinition Width="*"/>
+                                                                </Grid.ColumnDefinitions>
+                                                                <RadioButton x:Name="PanThreadQuarkRadio" Grid.Column="0"
+                                                                             GroupName="PanThreads" Style="{StaticResource PanThreadSegment}"
+                                                                             Checked="OnPerPanSegmentChecked"
+                                                                             ToolTip="夸克网盘 · 单文件并发连接数"
+                                                                             AutomationProperties.Name="夸克网盘连接数">
+                                                                    <Image Source="/Resources/pans/quark.png" Width="18" Height="18"
+                                                                           Stretch="Uniform"
+                                                                           RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                                </RadioButton>
+                                                                <Border Grid.Column="1" Background="{DynamicResource BorderBrushSoft}" Margin="0,7"/>
+                                                                <RadioButton x:Name="PanThreadUcRadio" Grid.Column="2"
+                                                                             GroupName="PanThreads" Style="{StaticResource PanThreadSegment}"
+                                                                             Checked="OnPerPanSegmentChecked"
+                                                                             ToolTip="UC 网盘 · 单文件并发连接数"
+                                                                             AutomationProperties.Name="UC 网盘连接数">
+                                                                    <Image Source="/Resources/pans/uc.png" Width="18" Height="18"
+                                                                           Stretch="Uniform"
+                                                                           RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                                </RadioButton>
+                                                                <Border Grid.Column="3" Background="{DynamicResource BorderBrushSoft}" Margin="0,7"/>
+                                                                <RadioButton x:Name="PanThreadAliyunRadio" Grid.Column="4"
+                                                                             GroupName="PanThreads" Style="{StaticResource PanThreadSegment}"
+                                                                             Checked="OnPerPanSegmentChecked"
+                                                                             ToolTip="阿里云盘 · 单文件并发连接数"
+                                                                             AutomationProperties.Name="阿里云盘连接数">
+                                                                    <Image Source="/Resources/pans/aliyun.png" Width="18" Height="18"
+                                                                           Stretch="Uniform"
+                                                                           RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                                </RadioButton>
+                                                                <Border Grid.Column="5" Background="{DynamicResource BorderBrushSoft}" Margin="0,7"/>
+                                                                <RadioButton x:Name="PanThreadXunleiRadio" Grid.Column="6"
+                                                                             GroupName="PanThreads" Style="{StaticResource PanThreadSegment}"
+                                                                             Checked="OnPerPanSegmentChecked"
+                                                                             ToolTip="迅雷云盘 · 单文件并发连接数"
+                                                                             AutomationProperties.Name="迅雷云盘连接数">
+                                                                    <Image Source="/Resources/pans/xunlei.png" Width="18" Height="18"
+                                                                           Stretch="Uniform"
+                                                                           RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                                </RadioButton>
+                                                                <Border Grid.Column="7" Background="{DynamicResource BorderBrushSoft}" Margin="0,7"/>
+                                                                <RadioButton x:Name="PanThreadC139Radio" Grid.Column="8"
+                                                                             GroupName="PanThreads" Style="{StaticResource PanThreadSegment}"
+                                                                             Checked="OnPerPanSegmentChecked"
+                                                                             ToolTip="移动云盘 · 单文件并发连接数"
+                                                                             AutomationProperties.Name="移动云盘连接数">
+                                                                    <Image Source="/Resources/pans/c139.png" Width="18" Height="18"
+                                                                           Stretch="Uniform"
+                                                                           RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                                </RadioButton>
+                                                                <Border Grid.Column="9" Background="{DynamicResource BorderBrushSoft}" Margin="0,7"/>
+                                                                <RadioButton x:Name="PanThreadPan115Radio" Grid.Column="10"
+                                                                             GroupName="PanThreads" Style="{StaticResource PanThreadSegment}"
+                                                                             Checked="OnPerPanSegmentChecked"
+                                                                             ToolTip="115网盘 · 单文件并发连接数"
+                                                                             AutomationProperties.Name="115网盘连接数">
+                                                                    <Image Source="/Resources/pans/pan115.png" Width="18" Height="18"
+                                                                           Stretch="Uniform"
+                                                                           RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                                </RadioButton>
+                                                                <Border Grid.Column="11" Background="{DynamicResource BorderBrushSoft}" Margin="0,7"/>
+                                                                <RadioButton x:Name="PanThreadTianyiRadio" Grid.Column="12"
+                                                                             GroupName="PanThreads" Style="{StaticResource PanThreadSegment}"
+                                                                             Checked="OnPerPanSegmentChecked"
+                                                                             ToolTip="天翼云盘 · 单文件并发连接数"
+                                                                             AutomationProperties.Name="天翼云盘连接数">
+                                                                    <Image Source="/Resources/pans/tianyi.png" Width="18" Height="18"
+                                                                           Stretch="Uniform"
+                                                                           RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                                </RadioButton>
+                                                                <Border Grid.Column="13" Background="{DynamicResource BorderBrushSoft}" Margin="0,7"/>
+                                                                <RadioButton x:Name="PanThreadPikPakRadio" Grid.Column="14"
+                                                                             GroupName="PanThreads" Style="{StaticResource PanThreadSegment}"
+                                                                             Checked="OnPerPanSegmentChecked"
+                                                                             ToolTip="PikPak · 单文件并发连接数"
+                                                                             AutomationProperties.Name="PikPak 连接数">
+                                                                    <Image Source="/Resources/pans/pikpak.png" Width="18" Height="18"
+                                                                           Stretch="Uniform"
+                                                                           RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                                </RadioButton>
+                                                            </Grid>
+                                                        </Border>
+                                                    </StackPanel>
+                                                </StackPanel>
+                                            </Grid>
+
+                                            <Grid Style="{StaticResource SettingsRow3}" Margin="0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="160"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="同时下载任务数"
+                                                           Style="{StaticResource SettingsRowLabel}"/>
+                                                <StackPanel Grid.Column="1">
+                                                    <ComboBox x:Name="ConcurrentBox" Width="260" Height="34"
+                                                              HorizontalAlignment="Left"
+                                                              Style="{StaticResource AppComboBox}"
+                                                              ItemContainerStyle="{StaticResource AppComboBoxItem}"
+                                                              SelectionChanged="OnGuardedSettingChanged"
+                                                              ToolTip="同时跑几个任务。机械盘固定 1 个（磁头来回寻道反而更慢），固态盘最多 3 个。">
+                                                        <ComboBoxItem Content="1  — 机械盘推荐，只跑一个最稳"/>
+                                                        <ComboBoxItem Content="2  — 两个并行"/>
+                                                        <ComboBoxItem Content="3  — 固态盘推荐，均衡"/>
+                                                    </ComboBox>
+                                                </StackPanel>
+                                            </Grid>
+
+
+                                            <!-- ============ 分区 ②：磁盘 ============ -->
+                                            <!-- 分区标题：3px 竖条 + 小字。
+                                                 🚨 2026-11-04：灰色底块已按用户要求删除（「太丑了」），
+                                                 但纯文字标题会和下面的设置标签混在一起（字号接近）。
+                                                 竖条是**不占额外高度、不用底色**就能建立层次的做法。 -->
+                                            <StackPanel Orientation="Horizontal" Margin="0,12,0,10">
+                                                <Border Width="3" CornerRadius="1.5" Margin="0,1,8,1"
+                                                        Background="{DynamicResource TextPrimaryBrush}" Opacity="0.22"/>
+                                                <TextBlock Text="磁盘" FontSize="12" FontWeight="SemiBold"
+                                                           VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                            </StackPanel>
+
+                                            <Grid Style="{StaticResource SettingsRow3}">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="160"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="机械盘连接上限"
+                                                           Style="{StaticResource SettingsRowLabel}"/>
+                                                <ComboBox x:Name="HddThreadsBox" Grid.Column="1" Width="260" Height="34"
+                                                          HorizontalAlignment="Left"
+                                                          Style="{StaticResource AppComboBox}"
+                                                          ItemContainerStyle="{StaticResource AppComboBoxItem}"
+                                                          SelectionChanged="OnGuardedSettingChanged"
+>
+                                                    <ComboBoxItem Content="8   — 极端碎片盘，最慢但最稳"/>
+                                                    <ComboBoxItem Content="16  — 低并发"/>
+                                                    <ComboBoxItem Content="32  — 机械盘推荐，寻道最少"/>
+                                                    <ComboBoxItem Content="64  — 保守"/>
+                                                    <ComboBoxItem Content="96  — 折中"/>
+                                                    <ComboBoxItem Content="128 — 高并发，机械盘会掉速"/>
+                                                    <ComboBoxItem Content="192 — 较快"/>
+                                                    <ComboBoxItem Content="256 — 最快，寻道压力大"/>
+                                                    <ComboBoxItem Content="512 — 极高并发"/>
+                                                    <ComboBoxItem Content="1024 — 极限"/>
+                                                </ComboBox>
+                                            </Grid>
+
+                                            <!-- 2026-11-22：落盘方式（顺序写/共写）整块下架。
+                                                 顺序写在任何介质上都不如共写：分片落盘在机械盘上是
+                                                 上百个文件的随机写，旧窗口内核对固态又会卡队头。
+                                                 恢复方法见 DiskMedia.StorageModeForPath 的注释。 -->
+
+                                            <!-- ============ 分区 ③：网络 ============ -->
+                                            <!-- 分区标题：3px 竖条 + 小字。
+                                                 🚨 2026-11-04：灰色底块已按用户要求删除（「太丑了」），
+                                                 但纯文字标题会和下面的设置标签混在一起（字号接近）。
+                                                 竖条是**不占额外高度、不用底色**就能建立层次的做法。 -->
+                                            <StackPanel Orientation="Horizontal" Margin="0,12,0,10">
+                                                <Border Width="3" CornerRadius="1.5" Margin="0,1,8,1"
+                                                        Background="{DynamicResource TextPrimaryBrush}" Opacity="0.22"/>
+                                                <TextBlock Text="网络" FontSize="12" FontWeight="SemiBold"
+                                                           VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                            </StackPanel>
+
+                                            <!-- 2026-11-21：全场总速上限。用户报「开下载时家里
+                                                 其他设备都卡」——那是出口带宽被吃满，减连接只会降速，
+                                                 这里直接压总带宽才是对症的解法。 -->
+                                            <Grid Style="{StaticResource SettingsRow3}" Margin="0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="160"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="全局限速"
+                                                           Style="{StaticResource SettingsRowLabel}"/>
+                                                <ComboBox x:Name="MaxTotalSpeedBox" Grid.Column="1"
+                                                          Width="260" HorizontalAlignment="Left"
+                                                          Style="{StaticResource AppComboBox}"
+                                                          ItemContainerStyle="{StaticResource AppComboBoxItem}"
+                                                          SelectionChanged="OnMaxTotalSpeedChanged"
+                                                          AutomationProperties.Name="全场下载总速上限"
+>
+                                                    <ComboBoxItem Content="不限速（吃满宽带）"/>
+                                                    <ComboBoxItem Content="1 MB/s — 只占一小部分"/>
+                                                    <ComboBoxItem Content="2 MB/s"/>
+                                                    <ComboBoxItem Content="5 MB/s — 家用推荐"/>
+                                                    <ComboBoxItem Content="10 MB/s"/>
+                                                    <ComboBoxItem Content="20 MB/s"/>
+                                                    <ComboBoxItem Content="50 MB/s"/>
+                                                </ComboBox>
+                                            </Grid>
+
+                                            <!-- 2026-12-05 用户要求：「跟随系统代理」离上面一行太近，下移 8px。
+                                                 只动这一行的上边距，卡片位置、宽度、其他行间距都不动。 -->
+                                            <Grid Style="{StaticResource SettingsRow3}" Margin="0,8,0,0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="160"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="代理"
+                                                           Style="{StaticResource SettingsRowLabel}"/>
+                                                <CheckBox x:Name="UseSystemProxyCheck" Grid.Column="1"
+                                                          Content="跟随 Windows 系统代理"
+                                                          Style="{StaticResource AppCheckBox}"
+                                                          VerticalAlignment="Center"
+                                                          Click="OnGuardedProxyChanged"
+                                                          AutomationProperties.Name="跟随系统代理"
+/>
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
+                                    <!-- ⑤ 播放器（边下边播用）—— 横跨两列，压成一行横条 -->
+                                    <!-- ④ 播放器：右列第三行（Row 2）。
+                                         🚨 2026-11-03：原来它横跨两列占满整行、内容只有一行，
+                                         下方大片空白。现在放进右列第三行，与左列「存储」对齐，
+                                         两列高度自然一致，整页也不需要滚动条了。 -->
+                                    <!-- 🚨 2026-12-26（用户：「设置页下方左右两个卡片（播放器 vs 窗口与后台）没对齐」）：
+                                         左列改成 Grid：Row 0 Auto 链接池卡、Row 1 * 播放器卡容器。
+                                         外层 Grid 行高 = 两列自然高度的最大值 → 较矮那列的 * 行吃掉差额，
+                                         最后一卡拉伸填满 → 两列底部严格对齐（不再靠 MinHeight 硬补）。 -->
+                                    <Grid x:Name="SettingsLeftCol" Grid.Row="1">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="*"/>
+                                        </Grid.RowDefinitions>
+                                    <!-- 链接池换链加速（2026-12-05 替换原「风控参谋」卡片）。
+                                         开关只改 Settings.AltLinks（3 = 开 / 1 = 关），下一个任务生效；
+                                         **不影响**直链失效时的自动换链（那条走 LinkRefresher，与池无关）。
+                                         2026-12-13：降速自愈（速度掉到线以下就换链重连）也接到这个开关上 ——
+                                         关掉后只有直链失效才换链。
+                                         卡片结构与原卡片一致（标题行 + 一行说明），不改变页面尺寸。 -->
+                                    <Border Grid.Row="0" Style="{StaticResource SettingsCard}"
+                                            Margin="0" HorizontalAlignment="Stretch">
+                                        <StackPanel>
+                                            <Grid Style="{StaticResource SettingsCardHeader}">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Path Data="{StaticResource IconLink}" Stretch="Uniform"
+                                                          Width="16" Height="16" VerticalAlignment="Center"
+                                                          Stroke="{DynamicResource TextTertiaryBrush}" StrokeThickness="1.7"/>
+                                                    <TextBlock Text="链接池换链加速下载" Style="{StaticResource SettingsCardTitle}"
+                                                               Margin="10,0,0,0"/>
+                                                </StackPanel>
+                                                <Border Grid.Column="1" CornerRadius="8"
+                                                        Background="{DynamicResource SurfaceSunkenBrush}"
+                                                        Padding="3" Height="30"
+                                                        HorizontalAlignment="Right"
+>
+                                                    <Grid local:SegmentedSlider.IsEnabled="True"
+                                                          local:SegmentedSlider.Thumb="{x:Reference LinkPoolThumb}">
+                                                        <Border x:Name="LinkPoolThumb" CornerRadius="6"
+                                                                HorizontalAlignment="Left"
+                                                                VerticalAlignment="Stretch"
+                                                                IsHitTestVisible="False"
+                                                                Background="{DynamicResource SurfaceBrush}"/>
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <RadioButton x:Name="LinkPoolOffRadio" Content="关"
+                                                                         GroupName="LinkPool"
+                                                                         Checked="OnLinkPoolChanged"
+                                                                         Style="{StaticResource SegmentedRadio}"
+                                                                         Padding="14,3" Margin="0"/>
+                                                            <RadioButton x:Name="LinkPoolOnRadio" Content="开"
+                                                                         GroupName="LinkPool"
+                                                                         Checked="OnLinkPoolChanged"
+                                                                         Style="{StaticResource SegmentedRadio}"
+                                                                         Padding="14,3" Margin="2,0,0,0"/>
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </Border>
+                                            </Grid>
+                                            <TextBlock FontSize="12" TextWrapping="Wrap"
+                                                       Foreground="{DynamicResource TextTertiaryBrush}"
+                                                       Text="多链分流提速，速度掉下来时换链重连（可能触发风控）。"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Grid Grid.Row="1" Margin="0,8,0,0">
+                                    <!-- 2026-12-26：卡片在 Row 1（Height=*）里拉伸填满，与右列「窗口与后台」底部对齐；
+                                         内容 VerticalAlignment=Center 让多出来的十几像素上下平分，不堆在底部。 -->
+                                    <Border Style="{StaticResource SettingsCard}"
+                                            Padding="16,10" HorizontalAlignment="Stretch"
+                                            VerticalAlignment="Stretch"
+                                            x:Name="PlayerCardBorder">
+                                        <StackPanel x:Name="PlayerCardContent" VerticalAlignment="Center">
+                                            <!-- 标题行（与其它卡一致的图标+标题） -->
+                                            <Grid Style="{StaticResource SettingsCardHeader}">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Path Data="{StaticResource IconFileVideo}" Stretch="Uniform"
+                                                          Width="16" Height="16" VerticalAlignment="Center"
+                                                          Stroke="{DynamicResource TextTertiaryBrush}" StrokeThickness="1.7"/>
+                                                    <TextBlock Text="播放器" Style="{StaticResource SettingsCardTitle}"
+                                                               Margin="10,0,0,0"/>
+                                                    <TextBlock Text="边下边播" FontSize="11.5" Margin="8,0,0,0"
+                                                               VerticalAlignment="Center"
+                                                               Foreground="{DynamicResource TextTertiaryBrush}"/>
+                                                </StackPanel>
+                                                <!-- VLC 版本徽章（检测到才显示，由 ApplyPlayerStatus 填） -->
+                                                <Border x:Name="PlayerVersionBadge" Grid.Column="2"
+                                                        CornerRadius="6" Padding="7,2"
+                                                        Background="{DynamicResource SurfaceSunkenBrush}"
+                                                        VerticalAlignment="Center" Visibility="Collapsed">
+                                                    <TextBlock x:Name="PlayerVersionText" FontSize="11"
+                                                               Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                                </Border>
+                                            </Grid>
+
+                                            <!-- 🚨 2026-11-04 重做（用户：这张卡「没有一点儿美感」）。
+                                                 旧版是三行字号几乎一样的小字 + 左下角孤零零一个按钮，
+                                                 读起来是一坨、没有视觉重心。
+                                                 新版：左侧状态徽章（圆点 + 结论）+ 下方一行灰字路径，
+                                                 右侧竖排按钮 —— 一眼就知道「能用 / 不能用」，动作在右边。 -->
+                                            <Grid Margin="0,8,0,0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+
+                                                <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                                                    <!-- 状态徽章：绿点 = 已就绪，灰点 = 没检测到。
+                                                         圆点颜色与文字由 OnRecheckPlayer 在代码里同步（见 MainWindow.Settings.cs）。 -->
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <Ellipse x:Name="PlayerStatusDot" Width="8" Height="8"
+                                                                 VerticalAlignment="Center" Margin="0,0,8,0"
+                                                                 Fill="{DynamicResource TextTertiaryBrush}"/>
+                                                        <TextBlock x:Name="PlayerStatusText"
+                                                                   FontSize="13.5" FontWeight="SemiBold"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   VerticalAlignment="Center"
+                                                                   Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                                    </StackPanel>
+
+                                                    <!-- 路径 / 提示：一行灰字，超长省略号，全文看 ToolTip -->
+                                                    <TextBlock x:Name="PlayerPathText"
+                                                               FontSize="11.5" Margin="16,6,0,0"
+                                                               TextWrapping="Wrap"
+                                                               ToolTipService.ShowDuration="20000"
+                                                               Foreground="{DynamicResource TextTertiaryBrush}"/>
+
+                                                    <!-- 2026-12-25（用户：「卡片内容太空了，增加内容但完全不修改卡片大小」）：
+                                                         补一行功能说明；同时把 Padding 16→10、行距 10→8/6 压紧，
+                                                         总高度与改前持平（约 108px），卡片不占更多位置。 -->
+                                                    <TextBlock x:Name="PlayerHintText"
+                                                               FontSize="11" Margin="16,4,0,0"
+                                                               TextWrapping="Wrap"
+                                                               Foreground="{DynamicResource TextTertiaryBrush}"
+                                                               Text="下载中的视频可直接播放已下载部分，无需等下载完成"/>
+                                                </StackPanel>
+
+                                                <!-- 两个按钮由竖排改成横排，卡片整体高度降下来， 右列也不会再被拉出下半段空白。 -->
+                                                <!-- 同一高度同一内边距，字号降到 11.5，看起来是一组动作而不是一大一小。 -->
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Button x:Name="RecheckPlayerBtn" Content="重新检测"
+                                                            Click="OnRecheckPlayer"
+                                                            Style="{StaticResource SecondaryButton}"
+                                                            Height="27" Padding="10,0" FontSize="11"
+                                                            Margin="0,0,6,0"/>
+                                                    <Button x:Name="GetVlcBtn" Content="打开下载页" Click="OnGetVlc"
+                                                            Style="{StaticResource SecondaryButton}"
+                                                            Height="27" Padding="10,0" FontSize="11"
+                                                            ToolTip="在浏览器里打开 VLC 官方下载页"/>
+                                                </StackPanel>
+                                            </Grid>
+
+                                        </StackPanel>
+                                    </Border>
+                                    <!-- 2026-12-06（用户要求）：下载目录在机械盘上时的不可用态。
+                                         内容模糊 + 降透明，盖一层毛玻璃，中间浮圆形感叹号与一行结论。
+                                         响应层分两块：背景层只淡自己（Opacity 只作用在 Border 上），
+                                         提示层单独叠在上面，文字不跟着变透明。 -->
+                                    <Border x:Name="PlayerHddVeil" Visibility="Collapsed"
+                                            CornerRadius="12" Background="{DynamicResource SurfaceBrush}"
+                                            Opacity="0.72"/>
+                                    <StackPanel x:Name="PlayerHddHint" Visibility="Collapsed"
+                                                VerticalAlignment="Center" HorizontalAlignment="Center"
+                                                IsHitTestVisible="False">
+                                        <!-- 2026-12-06（用户要求）：直接用 Lucide 图标库的 circle-alert，不拆、不自画。
+                                             单条 Path + 描边，圆环与感叹号天然同宽；端点圆头，“点”就是一个正圆。 -->
+                                        <Path Data="{StaticResource IconAlertCircle}" Stretch="Uniform"
+                                              Width="40" Height="40" HorizontalAlignment="Center"
+                                              Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="2.4"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                              StrokeLineJoin="Round"/>
+                                        <TextBlock Text="机械硬盘无法支持边下边看"
+                                                   FontSize="13" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                                   HorizontalAlignment="Center" Margin="0,10,0,0"/>
+                                    </StackPanel>
+                                    </Grid>
+
+                                    </Grid>
+                                    </Grid>
+
+                                    <!-- ==================== 右列 ==================== -->
+                                    <!-- 2026-12-26：第三行改回 Height="*" —— 与左列 Row 1 的 * 对称，
+                                         两列最后一卡都拉伸填满外层行高（= 两列自然高度的最大值）→ 底部严格对齐。 -->
+                                    <Grid x:Name="SettingsRightCol" Grid.Column="1">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="*"/>
+                                        </Grid.RowDefinitions>
+                                    <!-- ② 存储（从左列第 2 张 → 仍是左列，与「网络与下载」同列配平） -->
+                                    <!-- ② 存储：左列 Row 1，**跨到 Row 2** ——
+                                         右列第三行是「播放器」，左列若只占 Row 1 会剩下一整行空白。
+                                         跨两行让左列吃满，两列底部对齐。 -->
+                                    <Border Grid.Row="0" Style="{StaticResource SettingsCard}"
+                                            Margin="0,0,0,8" HorizontalAlignment="Stretch">
+                                        <StackPanel>
+                                            <Grid Style="{StaticResource SettingsCardHeader}">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0" Orientation="Horizontal">
+                                                    <Path Data="{StaticResource IconFolder}" Stretch="Uniform"
+                                                          Width="16" Height="16" VerticalAlignment="Center"
+                                                          Stroke="{DynamicResource TextTertiaryBrush}" StrokeThickness="1.7"/>
+                                                    <TextBlock Text="存储" Style="{StaticResource SettingsCardTitle}"
+                                                               Margin="10,0,0,0"/>
+                                                </StackPanel>
+                                            </Grid>
+
+                                            <!-- 2026-12-26（用户）：磁盘缓存标签 + 滑块单独一行，左边和下方控件（下载目录/转存清理/严格校验）对齐。 -->
+                                            <Grid Style="{StaticResource SettingsRow3}">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="160"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel x:Name="MemBufRow" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"
+                                                            HorizontalAlignment="Left">
+                                                    <Border CornerRadius="6" Background="{DynamicResource PrimaryLightBrush}"
+                                                            Padding="8,3" VerticalAlignment="Center" Margin="0,0,8,0">
+                                                        <TextBlock Text="磁盘缓存" FontSize="11" FontWeight="SemiBold"
+                                                                   VerticalAlignment="Center"
+                                                                   Foreground="{DynamicResource PrimaryBrush}"/>
+                                                    </Border>
+                                                    <Border CornerRadius="8"
+                                                            Background="{DynamicResource SurfaceSunkenBrush}"
+                                                            Padding="3" Height="30"
+                                                            HorizontalAlignment="Left"
+                                                            ToolTip="内存写缓存（临时中转站）总预算；自动 = 128 MB 按任务平分">
+                                                        <Grid local:SegmentedSlider.IsEnabled="True"
+                                                              local:SegmentedSlider.Thumb="{x:Reference MemBufThumb}">
+                                                            <Border x:Name="MemBufThumb" CornerRadius="6"
+                                                                    HorizontalAlignment="Left"
+                                                                    VerticalAlignment="Stretch"
+                                                                    IsHitTestVisible="False"
+                                                                    Background="{DynamicResource SurfaceBrush}"/>
+                                                            <StackPanel Orientation="Horizontal">
+                                                                <RadioButton x:Name="MemBufAutoRadio" MinWidth="40" Content="自动"
+                                                                             GroupName="MemBuf"
+                                                                             Checked="OnMemoryBufferChanged"
+                                                                             Style="{StaticResource SegmentedRadio}"
+                                                                             Padding="6,3" Margin="0"
+                                                                             AutomationProperties.Name="内存写缓存自动"/>
+                                                                <RadioButton x:Name="MemBuf64Radio" MinWidth="40" Content="64"
+                                                                             GroupName="MemBuf"
+                                                                             Checked="OnMemoryBufferChanged"
+                                                                             Style="{StaticResource SegmentedRadio}"
+                                                                             Padding="6,3" Margin="2,0,0,0"
+                                                                             AutomationProperties.Name="内存写缓存 64 MB"/>
+                                                                <RadioButton x:Name="MemBuf128Radio" MinWidth="40" Content="128"
+                                                                             GroupName="MemBuf"
+                                                                             Checked="OnMemoryBufferChanged"
+                                                                             Style="{StaticResource SegmentedRadio}"
+                                                                             Padding="6,3" Margin="2,0,0,0"
+                                                                             AutomationProperties.Name="内存写缓存 128 MB"/>
+                                                                <RadioButton x:Name="MemBuf256Radio" MinWidth="40" Content="256"
+                                                                             GroupName="MemBuf"
+                                                                             Checked="OnMemoryBufferChanged"
+                                                                             Style="{StaticResource SegmentedRadio}"
+                                                                             Padding="6,3" Margin="2,0,0,0"
+                                                                             AutomationProperties.Name="内存写缓存 256 MB"/>
+                                                                <RadioButton x:Name="MemBuf512Radio" MinWidth="40" Content="512"
+                                                                             GroupName="MemBuf"
+                                                                             Checked="OnMemoryBufferChanged"
+                                                                             Style="{StaticResource SegmentedRadio}"
+                                                                             Padding="6,3" Margin="2,0,0,0"
+                                                                             AutomationProperties.Name="内存写缓存 512 MB"/>
+                                                            </StackPanel>
+                                                        </Grid>
+                                                    </Border>
+                                                </StackPanel>
+                                            </Grid>
+
+                                            <Grid Style="{StaticResource SettingsRow3}">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="160"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="下载目录"
+                                                           Style="{StaticResource SettingsRowLabel}"/>
+                                                <StackPanel Grid.Column="1">
+                                                    <!-- 2026-12-26（用户：「更改打开按钮右边超出了，往左缩一点和上方空间对齐」）：宽度对齐上方磁盘缓存滑块行。 -->
+                                                    <Grid HorizontalAlignment="Left"
+                                                          Width="{Binding ActualWidth, ElementName=MemBufRow}">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBox x:Name="OutDirBox" Grid.Column="0" Height="34"
+                                                                 MaxWidth="240"
+                                                                 Style="{StaticResource AppTextBox}"
+                                                                 IsReadOnly="True"
+                                                                 IsTabStop="False"
+                                                                 Focusable="False"/>
+                                                        <!-- 2026-12-26（用户：「下载目录缺少了个功能按钮，我没有办法更改下载目录了」）：加「更改」按钮。 -->
+                                                        <Button Click="OnGuardedBrowseOutDir"
+                                                                Grid.Column="1"
+                                                                Style="{StaticResource SecondaryButton}"
+                                                                Margin="8,0,0,0"
+                                                                ToolTip="更改下载目录">
+                                                            <StackPanel Orientation="Horizontal">
+                                                                <Path Data="{StaticResource IconFolderEdit}" Stretch="Uniform"
+                                                                      Width="14" Height="14" VerticalAlignment="Center"
+                                                                      Stroke="{DynamicResource TextSecondaryBrush}"
+                                                                      StrokeThickness="1.8"
+                                                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                                      StrokeLineJoin="Round"/>
+                                                                <TextBlock Text="更改" Margin="7,0,0,0"
+                                                                           VerticalAlignment="Center"/>
+                                                            </StackPanel>
+                                                        </Button>
+                                                        <Button Click="OnOpenOutDir"
+                                                                Grid.Column="2"
+                                                                Style="{StaticResource SecondaryButton}"
+                                                                Margin="8,0,0,0"
+                                                                ToolTip="在资源管理器中打开下载目录">
+                                                            <StackPanel Orientation="Horizontal">
+                                                                <Path Data="{StaticResource IconFolder}" Stretch="Uniform"
+                                                                      Width="14" Height="14" VerticalAlignment="Center"
+                                                                      Stroke="{DynamicResource TextSecondaryBrush}"
+                                                                      StrokeThickness="1.8"
+                                                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                                      StrokeLineJoin="Round"/>
+                                                                <TextBlock Text="打开" Margin="7,0,0,0"
+                                                                           VerticalAlignment="Center"/>
+                                                            </StackPanel>
+                                                        </Button>
+                                                    </Grid>
+                                                    <TextBlock Style="{StaticResource SettingsRowHint}"
+                                                               Margin="0,6,0,0" MaxWidth="300"
+                                                               HorizontalAlignment="Left"
+                                                               Text="更改目录后新任务会启用新目录"/>
+                                                </StackPanel>
+                                            </Grid>
+
+                                            <Grid Style="{StaticResource SettingsRow3}" Margin="0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="160"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="转存清理"
+                                                           Style="{StaticResource SettingsRowLabel}"/>
+                                                <StackPanel Grid.Column="1">
+                                                    <CheckBox x:Name="AutoCleanCheck"
+                                                              Content="下载完成后自动清理云盘转存文件"
+                                                              Style="{StaticResource AppCheckBox}"
+                                                              Margin="0,8,0,0"
+                                                              Click="OnGuardedSettingClick"/>
+                                                    <TextBlock Style="{StaticResource SettingsRowHint}"
+                                                               Margin="0,7,0,0" MaxWidth="300"
+                                                               HorizontalAlignment="Left"
+                                                               Text="八家网盘都生效。关掉后转存副本会保留在你的网盘里。"/>
+                                                </StackPanel>
+                                            </Grid>
+
+                                            <Grid Style="{StaticResource SettingsRow3}" Margin="0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="160"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="严格校验"
+                                                           Style="{StaticResource SettingsRowLabel}"/>
+                                                <StackPanel Grid.Column="1">
+                                                    <CheckBox x:Name="StrictVerifyCheck"
+                                                              Content="下载完成后全量哈希校验"
+                                                              Style="{StaticResource AppCheckBox}"
+                                                              Margin="0,8,0,0"
+                                                              Click="OnGuardedSettingClick"/>
+                                                </StackPanel>
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
+                                    <!-- ④ 外观 -->
+                                    <!-- ③ 外观：右列第二行（窗口与后台下方） -->
+                                    <Border Grid.Row="1" Style="{StaticResource SettingsCard}"
+                                            Margin="0,0,0,8" HorizontalAlignment="Stretch">
+                                        <StackPanel>
+                                            <Grid Style="{StaticResource SettingsCardHeader}">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Path Data="{StaticResource IconPalette}" Stretch="Uniform"
+                                                          Width="16" Height="16" VerticalAlignment="Center"
+                                                          Stroke="{DynamicResource TextTertiaryBrush}" StrokeThickness="1.7"
+                                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                                                    <TextBlock Text="外观" Style="{StaticResource SettingsCardTitle}"
+                                                               Margin="10,0,0,0"/>
+                                                </StackPanel>
+                                            </Grid>
+
+                                            <Grid Style="{StaticResource SettingsRow3}">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="160"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="主题"
+                                                           Style="{StaticResource SettingsRowLabel}"/>
+                                                <StackPanel Grid.Column="1">
+                                                    <Border HorizontalAlignment="Left" CornerRadius="8"
+                                                            Background="{DynamicResource SurfaceSunkenBrush}"
+                                                            Padding="3">
+                                                        <Grid local:SegmentedSlider.IsEnabled="True"
+                                                              local:SegmentedSlider.Thumb="{x:Reference ThemeThumb}">
+                                                            <Border x:Name="ThemeThumb" CornerRadius="6"
+                                                                    HorizontalAlignment="Left"
+                                                                    VerticalAlignment="Stretch"
+                                                                    IsHitTestVisible="False"
+                                                                    Background="{DynamicResource SurfaceBrush}"/>
+                                                            <StackPanel Orientation="Horizontal">
+                                                                <RadioButton x:Name="ThemeLightRadio" Content="浅色"
+                                                                             GroupName="AppTheme"
+                                                                             Checked="OnThemeChanged"
+                                                                             Style="{StaticResource SegmentedRadio}"
+                                                                             AutomationProperties.Name="浅色主题"
+                                                                             Margin="0"/>
+                                                                <RadioButton x:Name="ThemeDarkRadio" Content="深色"
+                                                                             GroupName="AppTheme"
+                                                                             Checked="OnThemeChanged"
+                                                                             Style="{StaticResource SegmentedRadio}"
+                                                                             AutomationProperties.Name="深色主题"
+                                                                             Margin="2,0,0,0"/>
+                                                                <RadioButton x:Name="ThemeSystemRadio" Content="跟随系统"
+                                                                             GroupName="AppTheme"
+                                                                             Checked="OnThemeChanged"
+                                                                             Style="{StaticResource SegmentedRadio}"
+                                                                             AutomationProperties.Name="跟随系统主题"
+                                                                             Margin="2,0,0,0"/>
+                                                            </StackPanel>
+                                                        </Grid>
+                                                    </Border>
+                                                    <!-- 🚨 默认文案必须与 UpdateThemeHint() 里的「跟随系统」分支一致，
+                                                         且必须**短到一行** —— 否则三种主题下外观卡高度不同，
+                                                         右列底部会跟着上下跳（详见 MainWindow.Theme.cs 的注释）。 -->
+                                                    <TextBlock x:Name="ThemeHintText"
+                                                               Style="{StaticResource SettingsRowHint}"
+                                                               Margin="0,7,0,0" MaxWidth="300"
+                                                               HorizontalAlignment="Left"
+                                                               Text="跟随系统自动切换"/>
+                                                </StackPanel>
+                                            </Grid>
+
+                                            <Grid Style="{StaticResource SettingsRow3}" Margin="0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="160"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="配色预览"
+                                                           Style="{StaticResource SettingsRowLabel}"/>
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <StackPanel Margin="0,0,14,0">
+                                                        <Border Width="32" Height="32" CornerRadius="7"
+                                                                Background="{DynamicResource AppBgBrush}"
+                                                                BorderBrush="{DynamicResource BorderBrushSoft}"
+                                                                BorderThickness="1"/>
+                                                        <TextBlock Text="页面底" Style="{StaticResource SettingsRowHint}"
+                                                                   FontSize="11" HorizontalAlignment="Center"
+                                                                   Margin="0,4,0,0"/>
+                                                    </StackPanel>
+                                                    <StackPanel Margin="0,0,14,0">
+                                                        <Border Width="32" Height="32" CornerRadius="7"
+                                                                Background="{DynamicResource SurfaceBrush}"
+                                                                BorderBrush="{DynamicResource BorderBrushSoft}"
+                                                                BorderThickness="1"/>
+                                                        <TextBlock Text="卡片" Style="{StaticResource SettingsRowHint}"
+                                                                   FontSize="11" HorizontalAlignment="Center"
+                                                                   Margin="0,4,0,0"/>
+                                                    </StackPanel>
+                                                    <StackPanel Margin="0,0,14,0">
+                                                        <Border Width="32" Height="32" CornerRadius="7"
+                                                                Background="{DynamicResource TextPrimaryBrush}"/>
+                                                        <TextBlock Text="主色" Style="{StaticResource SettingsRowHint}"
+                                                                   FontSize="11" HorizontalAlignment="Center"
+                                                                   Margin="0,4,0,0"/>
+                                                    </StackPanel>
+                                                    <StackPanel>
+                                                        <Border Width="32" Height="32" CornerRadius="7"
+                                                                Background="{DynamicResource TextSecondaryBrush}"/>
+                                                        <TextBlock Text="正文" Style="{StaticResource SettingsRowHint}"
+                                                                   FontSize="11" HorizontalAlignment="Center"
+                                                                   Margin="0,4,0,0"/>
+                                                    </StackPanel>
+                                                </StackPanel>
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
+                                    <!-- ③ 窗口与后台 -->
+                                    <Border Grid.Row="2" Style="{StaticResource SettingsCard}"
+                                            Margin="0" HorizontalAlignment="Stretch"
+                                            VerticalAlignment="Stretch">
+                                        <StackPanel VerticalAlignment="Center">
+                                            <Grid Style="{StaticResource SettingsCardHeader}">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Path Data="{StaticResource IconSettings}" Stretch="Uniform"
+                                                          Width="16" Height="16" VerticalAlignment="Center"
+                                                          Stroke="{DynamicResource TextTertiaryBrush}" StrokeThickness="1.7"/>
+                                                    <TextBlock Text="窗口与后台" Style="{StaticResource SettingsCardTitle}"
+                                                               Margin="10,0,0,0"/>
+                                                </StackPanel>
+                                            </Grid>
+
+                                            <Grid Style="{StaticResource SettingsRow3}">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="160"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="关闭按钮行为"
+                                                           Style="{StaticResource SettingsRowLabel}"/>
+                                                <StackPanel Grid.Column="1">
+                                                    <ComboBox x:Name="CloseActionBox" Width="260" Height="34"
+                                                              HorizontalAlignment="Left"
+                                                              Style="{StaticResource AppComboBox}"
+                                                              ItemContainerStyle="{StaticResource AppComboBoxItem}"
+                                                              SelectionChanged="OnSettingChanged">
+                                                        <ComboBoxItem Content="每次询问"/>
+                                                        <ComboBoxItem Content="最小化到托盘（后台继续下载）"/>
+                                                        <ComboBoxItem Content="直接退出程序"/>
+                                                    </ComboBox>
+                                                    <!-- 2026-11-04：这行小字**保留**（用户确认要留）。
+                                                         两列底部对齐不再靠「删内容」，
+                                                         改用下面两张末卡上的 MinHeight 精确配平。 -->
+                                                    <TextBlock Style="{StaticResource SettingsRowHint}"
+                                                               Margin="0,7,0,0" MaxWidth="300"
+                                                               HorizontalAlignment="Left"
+                                                               Text="选「最小化到托盘」后下载不会中断。"/>
+                                                </StackPanel>
+                                            </Grid>
+
+                                            <Grid Style="{StaticResource SettingsRow3}" Margin="0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="160"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="剪贴板"
+                                                           Style="{StaticResource SettingsRowLabel}"/>
+                                                <StackPanel Grid.Column="1">
+                                                    <CheckBox x:Name="ClipboardAutoParseCheck"
+                                                              Content="复制分享链接时自动解析"
+                                                              Style="{StaticResource AppCheckBox}"
+                                                              VerticalAlignment="Center"
+                                                              Click="OnClipboardAutoParseChanged"/>
+                                                    <TextBlock Style="{StaticResource SettingsRowHint}"
+                                                               Margin="0,7,0,0" MaxWidth="300"
+                                                               HorizontalAlignment="Left"
+                                                               Text="窗口在托盘时静默解析，不抢焦点。"/>
+                                                </StackPanel>
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
+                                    </Grid>
+                                </Grid>
+
+                        </StackPanel>
+                    </ScrollViewer>
+</UserControl>

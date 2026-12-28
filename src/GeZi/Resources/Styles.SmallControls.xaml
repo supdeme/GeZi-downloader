@@ -46,12 +46,12 @@
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="Bd" Property="Background"
-                                    Value="{DynamicResource SurfaceAltBrush}"/>
+                                    Value="{DynamicResource SurfaceSunkenBrush}"/>
                             <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="Bd" Property="Background"
-                                    Value="{DynamicResource SurfaceSunkenBrush}"/>
+                                    Value="{DynamicResource BorderBrushSoft}"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -106,12 +106,12 @@
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="Bd" Property="Background"
-                                    Value="{DynamicResource SurfaceAltBrush}"/>
+                                    Value="{DynamicResource SurfaceSunkenBrush}"/>
                             <Setter TargetName="Go" Property="Opacity" Value="1"/>
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="Bd" Property="Background"
-                                    Value="{DynamicResource SurfaceSunkenBrush}"/>
+                                    Value="{DynamicResource BorderBrushSoft}"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -174,7 +174,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <Border x:Name="Bd" CornerRadius="6" Background="{TemplateBinding Background}"
+                    <Border x:Name="Bd" CornerRadius="8" Background="{TemplateBinding Background}"
                             SnapsToDevicePixels="True">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
@@ -233,7 +233,7 @@
 
     <Style x:Key="CaptionButton" TargetType="Button">
         <Setter Property="Width" Value="46"/>
-        <Setter Property="Height" Value="36"/>
+        <Setter Property="Height" Value="40"/>
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
         <Setter Property="Cursor" Value="Hand"/>
@@ -245,13 +245,14 @@
                          用户反馈「整个软件的关闭键都是这么方」。改成圆角并在
                          控件内留 3px 边距，hover 时是一个圆角色块而不是贴边方块。 -->
                     <Border x:Name="Bd" Background="{TemplateBinding Background}"
-                            CornerRadius="6" Margin="3,3,3,3">
+                            CornerRadius="8" Margin="3,3,3,3">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="Bd" Property="Background"
                                     Value="{DynamicResource TitleBarHoverBrush}"/>
+                            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -263,8 +264,8 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <!-- 关闭键用更大的圆角（圆角方形而非圆形），hover 变红底白叉。
-                         尺寸由使用方给（主窗口 46×36，对话框 30×30），
+                    <!-- 关闭键：hover 浅灰底 + 深色图标（与最小化/最大化一致，大厂做法）；
+                         按下才用红色底 + 白叉（危险提示）。尺寸由使用方给（主窗口 46×36，对话框 30×30），
                          Margin 让圆角块在两种尺寸下都不贴边。 -->
                     <Border x:Name="Bd" Background="{TemplateBinding Background}"
                             CornerRadius="8" Margin="3,3,3,3">
@@ -273,8 +274,15 @@
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="Bd" Property="Background"
-                                    Value="{DynamicResource TitleBarCloseHoverBrush}"/>
-                            <Setter Property="Foreground" Value="White"/>
+                                    Value="{DynamicResource TitleBarHoverBrush}"/>
+                            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <!-- 2026-12-26（用户：「每次我关闭任何窗口的时候能不变成红色吗太突兀了」）：
+                                 按下不再变红，与 hover 一样用浅灰底 + 深色图标。 -->
+                            <Setter TargetName="Bd" Property="Background"
+                                    Value="{DynamicResource TitleBarHoverBrush}"/>
+                            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -294,7 +302,7 @@
             <Setter.Value>
                 <ControlTemplate TargetType="CheckBox">
                     <Border x:Name="Box" Width="18" Height="18"
-                            CornerRadius="5"
+                            CornerRadius="6"
                             Background="Transparent"
                             BorderBrush="{DynamicResource BorderBrushStrong}"
                             BorderThickness="1.5">

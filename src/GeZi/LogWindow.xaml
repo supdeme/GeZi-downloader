@@ -1,0 +1,79 @@
+<Window x:Class="GeZi.LogWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:GeZi"
+        Title="运行日志"
+        Icon="/Resources/app.ico"
+        Width="780" Height="500"
+        MinWidth="540" MinHeight="340"
+        ResizeMode="CanResize"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource SurfaceBrush}"
+        FontFamily="{StaticResource AppFontFamily}"
+        TextOptions.TextFormattingMode="Display"
+        UseLayoutRounding="True">
+    <Grid Margin="20,16,20,20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- 工具栏：左侧提示，右侧简要/详细切换 -->
+        <Grid Grid.Row="0" Margin="0,0,0,10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <TextBlock Grid.Column="0"
+                       Text="下载 / 解析 / 报错都会记录在这里"
+                       VerticalAlignment="Center"
+                       FontSize="12"
+                       Foreground="{DynamicResource TextTertiaryBrush}"
+                       TextTrimming="CharacterEllipsis"/>
+
+            <Border Grid.Column="1" CornerRadius="8"
+                    Background="{DynamicResource SurfaceSunkenBrush}"
+                    Padding="3" VerticalAlignment="Center">
+                <Grid local:SegmentedSlider.IsEnabled="True"
+                      local:SegmentedSlider.Thumb="{x:Reference LogThumb}">
+                    <Border x:Name="LogThumb" CornerRadius="6" HorizontalAlignment="Left"
+                            VerticalAlignment="Stretch" IsHitTestVisible="False"
+                            Background="{DynamicResource SurfaceBrush}"/>
+                    <StackPanel Orientation="Horizontal">
+                        <RadioButton x:Name="LogBriefRadio" Content="简要"
+                                     Style="{StaticResource SegmentedRadio}"
+                                     FontSize="12" Padding="12,4" Margin="0"
+                                     IsChecked="True"
+                                     Checked="OnVerboseChanged"/>
+                        <RadioButton x:Name="LogVerboseRadio" Content="详细"
+                                     Style="{StaticResource SegmentedRadio}"
+                                     FontSize="12" Padding="12,4" Margin="2,0,0,0"
+                                     Checked="OnVerboseChanged"/>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- 日志正文 + 右下角浮动的导出诊断包（与旧主窗日志区一致） -->
+        <Grid Grid.Row="1">
+            <TextBox x:Name="LogBox"
+                     Style="{StaticResource LogTextBox}"
+                     TextWrapping="Wrap"
+                     HorizontalScrollBarVisibility="Disabled"
+                     VerticalScrollBarVisibility="Auto"
+                     Padding="12,10,12,28"/>
+            <Button x:Name="DiagnosticsPackBtn"
+                    Content="导出诊断包"
+                    Click="OnExportClick"
+                    Style="{StaticResource GhostButton}"
+                    FontSize="12"
+                    Padding="10,5"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Bottom"
+                    Margin="0,0,14,10"
+                    ToolTip="把运行日志、环境信息与设置摘要打包成 zip，便于反馈问题。&#10;不包含账号 Cookie 与登录票据。"/>
+        </Grid>
+    </Grid>
+</Window>

@@ -1,15 +1,4 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Collections.Generic;
@@ -24,15 +13,7 @@ using GeZi.Core.Support;
 
 namespace GeZi.Services
 {
-    /// <summary>
-    /// 查 GitHub Releases 的「最新发布」（2026-10-18 新一代检查更新）。
-    /// 项目已开源（github.com/huaotem-bot/GeZi-downloader），
-    /// Release 天然带 tag_name（版本号）、body（更新说明）、html_url（下载页），
-    /// 不依赖夸克登录态、不写用户网盘、无中转清理 —— 旧那套网盘更新源整套退役。
-    /// GitHub API 对没有 User-Agent 的请求直接 403。
-    /// 启动检查要快；国内访问 api.github.com 偶发不通，
-    /// 失败时启动检查静默跳过（手动检查才如实报错），10 秒足够区分"慢"和"不通"。
-    /// </summary>
+    /// <summary>查 GitHub Releases 的「最新发布」（2026-10-18 新一代检查更新）。</summary>
     public sealed class GitHubReleaseChecker
     {
         /// <summary>仓库归属（与 README 的开源地址一致）。</summary>
@@ -68,10 +49,7 @@ namespace GeZi.Services
             return Parse(json);
         }
 
-        /// <summary>
-        /// GET 一个 URL 并返回响应体；HTTP 非 2xx / 超时 / 网络错误一律返回 null
-        /// （由上层决定"静默跳过"还是"如实报错"）。
-        /// </summary>
+        /// <summary>GET 一个 URL 并返回响应体；HTTP 非 2xx / 超时 / 网络错误一律返回 null （由上层决定"静默跳过"还是"如实报错"）。</summary>
         private async Task<string> GetStringAsync(string url, CancellationToken ct)
         {
             var request = (HttpWebRequest)WebRequest.Create(url);
@@ -87,12 +65,23 @@ namespace GeZi.Services
             {
                 // 取更新接口返回体失败就向上抛：由 UpdateService 判定为「检查失败、静默」，这里不做降级
                 using (ct.Register(() => { try { request.Abort(); } catch { } }))
-                using (var resp = (HttpWebResponse)await request.GetResponseAsync().ConfigureAwait(false))
-                using (var stream = resp.GetResponseStream())
                 {
-                    if (stream == null) return null;
-                    using (var reader = new System.IO.StreamReader(stream, System.Text.Encoding.UTF8))
-                        return await reader.ReadToEndAsync().ConfigureAwait(false);
+                    // 2026-12-27：HttpWebRequest.Timeout 对 GetResponseAsync 不生效（.NET Framework 已知行为），
+                    // 直连 GitHub 被丢包时会永远卡住——这里用 Task.WhenAny 加真超时。
+                    var getTask = request.GetResponseAsync();
+                    var done = await Task.WhenAny(getTask, Task.Delay(_timeout, ct)).ConfigureAwait(false);
+                    if (done != getTask)
+                    {
+                        try { request.Abort(); } catch { }
+                        return null;
+                    }
+                    using (var resp = (HttpWebResponse)await getTask.ConfigureAwait(false))
+                    using (var stream = resp.GetResponseStream())
+                    {
+                        if (stream == null) return null;
+                        using (var reader = new System.IO.StreamReader(stream, System.Text.Encoding.UTF8))
+                            return await reader.ReadToEndAsync().ConfigureAwait(false);
+                    }
                 }
             }
             catch
@@ -101,7 +90,7 @@ namespace GeZi.Services
             }
         }
 
-        /// <summary>把 GitHub 的 release JSON 解析成 <see cref="GitHubRelease"/>。</summary>
+        /// <summary>把 GitHub 的 release JSON 解析成 。</summary>
         internal static GitHubRelease Parse(string json)
         {
             if (string.IsNullOrEmpty(json)) return null;
@@ -133,13 +122,7 @@ namespace GeZi.Services
                             System.Globalization.DateTimeStyles.RoundtripKind, out pub))
                         rel.PublishedAt = pub;
 
-                    // assets 里挑 win64 安装包。
                     // 🚨 2026-11-15 修「永远找不到安装包」：
-                    //   打包脚本 tools/package_release.py 生成的名字是 **GeZi-vX.Y.Z-win-x64.zip**，
-                    //   而这里原来只认 "-win64.zip" ⇒ 一个都匹配不上 ⇒ AssetSize 恒 0、
-                    //   「安装包大小」徽章不显示、也没法给「直接下载」入口。
-                    //   ⇒ 判据统一走 Core 的 UpdateAsset（自检能直接断言），两种命名都认。
-                    //   另外顺手把 browser_download_url 一起取下来（安装包直链）。
                     foreach (var a in NonNull(dto.assets))
                     {
                         if (a == null) continue;

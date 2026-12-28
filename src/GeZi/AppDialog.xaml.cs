@@ -1,15 +1,4 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Windows;
@@ -27,15 +16,7 @@ using GeZi.Providers.Qr;
 using GeZi.Services;
 namespace GeZi
 {
-    /// <summary>
-    /// 统一的自绘对话框，取代系统 <see cref="MessageBox"/>。
-    /// 系统 MessageBox 是 Win32 经典外观：方角、左上角大块位图图标、
-    /// 方形灰按钮、固定字号。本项目其余部分都是圆角卡片 + 设计令牌自绘，
-    /// 两者放一起像是两个软件拼起来的（用户截图反馈"各式各样弹窗都好丑"）。
-    /// 保持与原 MessageBox.Show 高度接近的静态签名，替换调用点时
-    /// 只需把 `MessageBox.Show(...)` 改成 `AppDialog.Show(...)`，
-    /// 返回类型仍是 <see cref="MessageBoxResult"/>，调用方的判断逻辑不用动。
-    /// </summary>
+    /// <summary>统一的自绘对话框，取代系统 。</summary>
     public partial class AppDialog : Window
     {
         private MessageBoxResult _result = MessageBoxResult.None;
@@ -46,8 +27,6 @@ namespace GeZi
             InitializeComponent();
         }
 
-        // ============================================================
-        // 静态入口：与 MessageBox.Show 的常用重载一一对应
         // ============================================================
 
         public static MessageBoxResult Show(Window owner, string text)
@@ -96,18 +75,8 @@ namespace GeZi
         }
 
         // ============================================================
-        // 带「不再提示」勾选框的入口（2026-10-03 新增）
-        // ============================================================
 
-        /// <summary>
-        /// 显示一个对话框，并在右下角带一个「此后不再提示」勾选框。
-        /// 「关闭按钮该最小化到托盘还是直接退出」这类问题只该问一次，
-        /// 之后由用户的选择记住 —— 硬弹一个每次都要问的框很烦，静默替用户决定
-        /// 又容易让人以为"程序关了其实还在跑"。
-        /// 按钮两个，按本对话框既有的「主操作在左」习惯排列：
-        /// 左边 <paramref name="primaryText"/>（主按钮、回车默认，返回 <see cref="MessageBoxResult.OK"/>）、
-        /// 右边 <paramref name="secondaryText"/>（次按钮，返回 <see cref="MessageBoxResult.Cancel"/>）。
-        /// </summary>
+        /// <summary>显示一个对话框，并在右下角带一个「此后不再提示」勾选框。</summary>
         /// <param name="dontAskAgain">输出：用户是否勾选了「此后不再提示」</param>
         /// <returns>主按钮 = OK，次按钮 = Cancel，右上角 X / Esc = None（没点任何按钮，调用方可区分「反悔」与「点了次按钮」）</returns>
         public static MessageBoxResult ShowWithDontAsk(Window owner, string text, string title,
@@ -128,9 +97,6 @@ namespace GeZi
             dlg.Configure(text, title, MessageBoxButton.OKCancel, icon, MessageBoxResult.OK);
 
             // ⚠️ 必须认准 AppDialog 内部 OKCancel 的槽位映射（见 SetupButtons）：
-            //      Btn2 = 确定(OK)，显示在**左**；Btn1 = 取消(Cancel)，显示在**右**；
-            //      Btn3 隐藏。之前想当然写成 Btn1=主操作，结果**返回值与文案对调**：
-            //      点「最小化到托盘」拿到的是 Cancel → 被当成"直接退出"，一点就退进程。
             dlg.Btn2.Content = primaryText;
             dlg.Btn1.Content = secondaryText;
             dlg.Btn2.MinWidth = 108;
@@ -154,8 +120,6 @@ namespace GeZi
         }
 
         // ============================================================
-        // 组装
-        // ============================================================
 
         /// <summary>把文案、按钮组合、图标语义铺进界面。</summary>
         private void Configure(string text, string title, MessageBoxButton button,
@@ -172,10 +136,7 @@ namespace GeZi
             SetupButtons(button, defaultResult);
         }
 
-        /// <summary>
-        /// 图标按语义分三色：信息=主色、警告=琥珀、错误=红。
-        /// 圆底 + 线性图标，跟主界面空状态同一种语言。
-        /// </summary>
+        /// <summary>图标按语义分三色：信息=主色、警告=琥珀、错误=红。</summary>
         private void SetupIcon(MessageBoxImage icon)
         {
             string geoKey;
@@ -211,11 +172,7 @@ namespace GeZi
             try { IconPath.Stroke = (Brush)FindResource(strokeKey); } catch { /* 取不到描边色时用 Path 默认前景，图标仍看得见 */ }
         }
 
-        /// <summary>
-        /// 按钮按 Windows 习惯排列：主操作在最右（回车默认）、次操作在左。
-        /// 中文按钮带助记符（是(Y) / 否(N)），与原 MessageBox 保持一致，
-        /// 老用户不用重新学。
-        /// </summary>
+        /// <summary>按钮按 Windows 习惯排列：主操作在最右（回车默认）、次操作在左。</summary>
         private void SetupButtons(MessageBoxButton button, MessageBoxResult defaultResult)
         {
             switch (button)
@@ -273,8 +230,6 @@ namespace GeZi
         }
 
         // ============================================================
-        // 交互
-        // ============================================================
 
         private void OnTitleBarDown(object sender, MouseButtonEventArgs e)
         {
@@ -297,9 +252,6 @@ namespace GeZi
         private void OnCancel(object sender, RoutedEventArgs e)
         {
             // 点右上角 X / Esc：没点任何按钮 → 返回 None，让调用方有机会区别对待。
-            // 若此处返回 Cancel，调用方（如 MainWindow.Tray 的 OnWindowClosing）会把
-            // 「点弹窗叉号」当成「点了次按钮（直接退出）」→ 关掉主窗口/进程。
-            // 语义上 X = 放弃这次选择，既不是 OK 也不是 Cancel。
             _result = MessageBoxResult.None;
 
             // 如果是 OK-only 的提示窗，关闭即视为已读
@@ -308,10 +260,7 @@ namespace GeZi
             Close();
         }
 
-        /// <summary>
-        /// Esc = 取消（或 OK-only 时关闭）；回车 = 默认按钮。
-        /// 用 PreviewKeyDown 以抢在按钮之前处理。
-        /// </summary>
+        /// <summary>Esc = 取消（或 OK-only 时关闭）；回车 = 默认按钮。</summary>
         protected override void OnPreviewKeyDown(KeyEventArgs e)
         {
             if (e.Key == Key.Escape)

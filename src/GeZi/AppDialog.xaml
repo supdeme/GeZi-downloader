@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="提示"
         SizeToContent="Height"
-        Width="420"
+        Width="440"
         WindowStyle="None"
         ResizeMode="NoResize"
         AllowsTransparency="True"
@@ -19,7 +19,7 @@
         方形按钮、左上角大图标），跟本项目自绘的圆角卡片 UI 完全两个世界。
         这里按同一套设计令牌重画：圆角 14、淡阴影、主色按钮。
     -->
-    <Border x:Name="RootCard" Margin="16" CornerRadius="12"
+    <Border x:Name="RootCard" Margin="16" CornerRadius="16"
             Background="{DynamicResource SurfaceBrush}"
             BorderBrush="{DynamicResource BorderBrushSoft}"
             BorderThickness="1">
@@ -39,26 +39,26 @@
             </Grid.RowDefinitions>
 
             <!-- 标题栏（可拖动） -->
-            <Grid x:Name="TitleBar" Grid.Row="0" Height="44" Background="Transparent"
+            <Grid x:Name="TitleBar" Grid.Row="0" Height="48" Background="Transparent"
                   MouseLeftButtonDown="OnTitleBarDown">
                 <TextBlock x:Name="TitleText" Text="提示"
-                           Margin="20,0,44,0" VerticalAlignment="Center"
-                           FontSize="13" FontWeight="SemiBold"
+                           Margin="24,0,48,0" VerticalAlignment="Center"
+                           FontSize="16" FontWeight="SemiBold"
                            Foreground="{DynamicResource TextPrimaryBrush}"
                            TextTrimming="CharacterEllipsis"/>
                 <Button x:Name="CloseBtn" Click="OnCancel"
                         HorizontalAlignment="Right" VerticalAlignment="Center"
-                        Margin="0,0,10,0" Width="30" Height="30"
+                        Margin="0,0,12,0" Width="30" Height="30"
                         Style="{StaticResource CaptionCloseButton}"
                         ToolTip="关闭">
                     <Path Data="{StaticResource IconClose}" Stretch="Uniform" Width="11" Height="11"
-                          Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.8"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.8"
                           StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                 </Button>
             </Grid>
 
             <!-- 正文：图标 + 主文案 -->
-            <Grid Grid.Row="1" Margin="20,2,20,0">
+            <Grid Grid.Row="1" Margin="24,4,24,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
@@ -67,8 +67,8 @@
                 <!-- 图标圆：38×38 容器，CornerRadius=19（= 宽高一半）才是**正圆**。
                      曾被圆角收敛脚本误改成 12（会变方角），已改回。
                      ⚠️ 教训：圆角收敛**不能无脑映射** —— 圆形容器的圆角 = 尺寸/2，不参与档位。 -->
-                <Border x:Name="IconBox" Grid.Column="0" Width="38" Height="38"
-                        CornerRadius="19" VerticalAlignment="Top" Margin="0,1,14,0"
+                <Border x:Name="IconBox" Grid.Column="0" Width="40" Height="40"
+                        CornerRadius="20" VerticalAlignment="Top" Margin="0,2,16,0"
                         Background="{DynamicResource SurfaceSunkenBrush}">
                     <Path x:Name="IconPath" Data="{StaticResource IconInfo}" Stretch="Uniform"
                           Width="20" Height="20" HorizontalAlignment="Center"
@@ -79,7 +79,7 @@
                 </Border>
 
                 <TextBlock x:Name="BodyText" Grid.Column="1" TextWrapping="Wrap"
-                           LineHeight="21" FontSize="13"
+                           LineHeight="22" FontSize="14"
                            Foreground="{DynamicResource TextPrimaryBrush}"
                            VerticalAlignment="Center"/>
             </Grid>
@@ -90,20 +90,20 @@
                  又不跟按钮挤在同一行。默认折叠，只有调用方要求时才出现。 -->
             <CheckBox x:Name="DontAskCheck" Grid.Row="2"
                       Content="此后不再提示" Visibility="Collapsed"
-                      HorizontalAlignment="Right" Margin="20,16,20,0"
+                      HorizontalAlignment="Right" Margin="24,16,24,0"
                       Style="{StaticResource AppCheckBox}"/>
 
             <!-- 按钮区 -->
             <!-- 小窗口按钮全部背景透明（GhostButton）。
                  AppDialog 也是小窗口（消息框），一并透明化。 -->
             <StackPanel x:Name="ButtonRow" Grid.Row="3" Orientation="Horizontal"
-                        HorizontalAlignment="Right" Margin="20,20,20,18">
+                        HorizontalAlignment="Right" Margin="24,24,24,22">
                 <Button x:Name="Btn3" Click="OnButton3" Style="{StaticResource GhostButton}"
-                        Margin="0,0,8,0" MinWidth="84" Visibility="Collapsed"/>
+                        Margin="0,0,8,0" MinWidth="88" Visibility="Collapsed"/>
                 <Button x:Name="Btn2" Click="OnButton2" Style="{StaticResource GhostButton}"
-                        Margin="0,0,8,0" MinWidth="84"/>
+                        Margin="0,0,8,0" MinWidth="88"/>
                 <Button x:Name="Btn1" Click="OnButton1" Style="{StaticResource GhostButton}"
-                        MinWidth="84"/>
+                        MinWidth="88"/>
             </StackPanel>
         </Grid>
     </Border>

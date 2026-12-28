@@ -1,27 +1,6 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 // ---- 本文件是 MainWindow 的 partial 之一（代码规范化拆分，2026-10-24） ----
-// 职责：收藏夹（用户 2026-11-15 提出的新功能）
-//
-// 用户原话：
-//   「在搜索框和上级的中间，增加收藏功能，它的图标是一个空心星星。」
-//   「当解析一个链接后我可以在链接输入位置右键选择收藏链接，
-//     然后我也可以在解析完后的链接中右键文件选择收藏文件，
-//     我点击收藏功能，就有个弹窗能够看到这些收藏，具体方式可复用解析历史的功能代码ui。」
-//
-// ⇒ 面板结构**完全照抄解析历史**（居中卡片 + 压暗遮罩 + 头/列表/脚三行），
-//   存储单独放 GeZi.favorites.json（见 FavoriteStore.cs），不混进 state.json。
 
 using System;
 using System.Collections.Generic;
@@ -44,24 +23,33 @@ namespace GeZi
 {
     public partial class MainWindow : Window
     {
-        /// <summary>
-        /// 收藏 / 历史「探活」时后端抛出的异常 → 三态结论里的一个（0 = 不下结论，2 = 确定失效）。
-        /// <para>
-        /// 🚨 2026-12-04：这里原来只要抓到 <see cref="QuarkApiException"/> 就判 2（确定失效），
-        /// 而这个类型同时带着 429 限流、5xx、请求超时、401 登录态失效 —— 一次限流就把
-        /// 好好的链接标红，而且会经 <c>HistoryStore.SetShareValidity</c> **写进 state.json**，
-        /// 重启后照旧标红，用户只能重找一遍链接。
-        /// </para>
-        /// <para>
-        /// 判据交给 <see cref="ShareProbeClassifier"/>，与四家 <c>ProbeShareAsync</c> 同一份：
-        /// 只有措辞明确指向「分享本身失效」才判 2，分不清一律 0（不下结论、不落盘）。
-        /// </para>
-        /// </summary>
+        /// <summary>收藏 / 历史「探活」时后端抛出的异常 → 三态结论里的一个（0 = 不下结论，2 = 确定失效）。</summary>
         private static int DeadShareVerdict(QuarkApiException ex)
         {
             return ShareProbeClassifier.FromApiException(ex, "分享").IsInvalid ? 2 : 0;
         }
 
+
+        /// <summary>八家统一的分享探活判据：只认服务端明确的失效；提取码错/空目录/网络问题不下结论。</summary>
+        private async Task<int> ProbeShareVerdictAsync(IPanProvider p, PanShareRef shareRef)
+        {
+            ShareProbeResult probe;
+            try { probe = await p.ProbeShareAsync(shareRef).ConfigureAwait(false); }
+            catch (QuarkApiException ex) { return DeadShareVerdict(ex); }
+            catch { return 0; }
+            if (probe == null) return 0;
+            if (probe.IsInvalid) return 2;
+            if (!probe.IsAlive) return 0;
+
+            try
+            {
+                var files = await p.ListShareAsync(shareRef, shareRef.StartFid).ConfigureAwait(false);
+                // 空目录也是有效分享（文件可能刚删或在子目录里）；不能因列表为空就标失效。
+                return files == null ? 0 : 1;
+            }
+            catch (QuarkApiException ex) { return DeadShareVerdict(ex); }
+            catch { return 0; }
+        }
 
         /// <summary>收藏夹面板是不是开着（Esc 关闭与打开逻辑都看它）。</summary>
         private bool FavoriteOpen
@@ -69,22 +57,16 @@ namespace GeZi
             get { return FavoriteOverlay != null && FavoriteOverlay.Visibility == Visibility.Visible; }
         }
 
-        /// <summary>
-        /// 解析成功后要「下钻定位」的收藏目标。
-        /// 点收藏夹里的**文件**时不能只把分享打开，还得走到那个文件所在目录并选中它，
-        /// 所以解析成功后要接着做这件事。
-        /// </summary>
+        /// <summary>解析成功后要「下钻定位」的收藏目标。</summary>
         private string _pendingFavoriteRelDir;
         private string _pendingFavoriteName;
         private string _pendingFavoriteFid;
 
 
         // ============================================================
-        //  工具栏按钮 / 浮层开关
-        // ============================================================
 
         /// <summary>工具栏上那个空心星星按钮（搜索框与「上级」之间）。</summary>
-        private void OnFavoriteButtonClick(object sender, RoutedEventArgs e)
+        internal void OnFavoriteButtonClick(object sender, RoutedEventArgs e)
         {
             ShowFavoritePanel();
         }
@@ -137,8 +119,6 @@ namespace GeZi
 
 
         // ============================================================
-        //  列表重建 / 造行
-        // ============================================================
 
         private void RebuildFavoritePanel()
         {
@@ -162,8 +142,13 @@ namespace GeZi
             }
 
             // 新的在前（GetAll 已按时间正序，这里倒着铺，最新的在顶上）。
+            int stagger = 0;
             for (int i = items.Count - 1; i >= 0; i--)
-                FavoriteListPanel.Children.Add(MakeFavoriteRow(items[i]));
+            {
+                var row = MakeFavoriteRow(items[i]);
+                UiMotion.StaggerInWhenVisible(row as FrameworkElement, stagger++);
+                FavoriteListPanel.Children.Add(row);
+            }
 
             // 行造完再后台校验失效（不 await：面板先出来，标签随后自己冒出来）。
             _ = ProbeFavoriteValidityAsync(gen);
@@ -178,27 +163,7 @@ namespace GeZi
         /// <summary>失效标签：ValidityKey → 该分享下所有收藏行的「已失效」标签。</summary>
         private readonly Dictionary<string, List<Border>> _favoriteBadges = new Dictionary<string, List<Border>>();
 
-        /// <summary>
-        /// 校验收藏夹里的分享**是否还有效**，失效的在行尾打「已失效」标签。
-        /// <para>
-        /// 🚨 2026-11-15 补：解析历史早就有这套检测（<c>ProbeHistoryValidityAsync</c>），
-        /// 收藏夹却一次探针都没发 —— 用户收藏完过一阵再点，链接早没了也不知道。
-        /// 这里照搬历史那套**两阶段**逻辑（阶段一只换凭证、阶段二才列目录），
-        /// 语义也完全一致：
-        /// <list type="bullet">
-        /// <item><b>阶段一</b> <c>IPanProvider.ProbeShareAsync</c>：只换凭证不列目录。
-        ///       服务端明确拒绝 = 确定失效；提取码不对 = 也是失效。</item>
-        /// <item><b>阶段二</b> 只有阶段一判定「还活着」的才列一次目录，
-        ///       看是不是空分享（用户 2026-10-26 明确要求空分享也算失效）。</item>
-        /// </list>
-        /// </para>
-        /// <para>
-        /// 三条纪律与历史那边一致：
-        /// ① **网络故障 ≠ 失效**（连不上就返回 Unknown，不显示标签，绝不瞎标）；
-        /// ② 并发限 3，不把界面线程/网络打满；
-        /// ③ 结论按「网盘 + 分享」缓存 1 小时并**落盘**，重开面板/重启软件立刻能看见。
-        /// </para>
-        /// </summary>
+        /// <summary>校验收藏夹里的分享**是否还有效**，失效的在行尾打「已失效」标签。</summary>
         private async Task ProbeFavoriteValidityAsync(int gen)
         {
             // 按「网盘 + 分享」归组：同一个分享只探一次，组内所有收藏共享结论。
@@ -207,8 +172,8 @@ namespace GeZi
             foreach (var it in FavoriteStore.GetAll())
             {
                 if (it == null || string.IsNullOrEmpty(it.ShareId)) continue;
-                // 只探我们真的能构造出客户端的四家；别的（将来新增的）宁可不显示标签。
-                if (it.PanKind < (int)PanKind.Quark || it.PanKind > (int)PanKind.Xunlei) continue;
+                // 只探我们真的能构造出客户端的八家；别的（将来新增的）宁可不显示标签。
+                if (it.PanKind < (int)PanKind.Quark || it.PanKind > (int)PanKind.PikPak) continue;
                 string key = FavoriteStore.ValidityKey(it.PanKind, it.ShareId);
                 if (!groups.ContainsKey(key))
                 {
@@ -223,9 +188,9 @@ namespace GeZi
             foreach (var key in order)
             {
                 var g = groups[key];
-                // 1 小时内探过就不重复打网盘（结论已落盘在 Validity / ValidityAt）。
+                // 新判据（版本 2）的结论缓存 1 小时；旧版本结论（含误标的失效）一律重探。
                 var first = g[0];
-                if (first.Validity != 0 && FreshEnough(first.ValidityAt)) continue;
+                if (first.Validity != 0 && first.ValidityVersion >= 2 && FreshEnough(first.ValidityAt)) continue;
                 todo.Add(first);
             }
             if (todo.Count == 0) return;
@@ -267,45 +232,13 @@ namespace GeZi
                                     StartFid = string.IsNullOrEmpty(entry.StartFid) ? "0" : entry.StartFid,
                                 };
 
-                                // 阶段一：只换凭证，不列目录。
-                                var probe = await p.ProbeShareAsync(shareRef).ConfigureAwait(false);
-                                if (probe == null) return;
-                                if (probe.IsInvalid)
-                                {
-                                    verdict = 2;   // 服务端明确拒绝 = 确定失效
-                                }
-                                else if (probe.IsAlive)
-                                {
-                                    // 阶段二：只有「还活着」的才列一次目录，看是不是空分享。
-                                    try
-                                    {
-                                        var files = await p.ListShareAsync(shareRef, shareRef.StartFid)
-                                            .ConfigureAwait(false);
-                                        verdict = (files != null && files.Count > 0) ? 1 : 2;
-                                    }
-                                    catch (QuarkApiException ex)
-                                    {
-                                        // 服务端明确拒绝（分享被删 / 子目录没了）= 失效；
-                                        // 但 429/5xx/超时/登录态不是「明确拒绝」，一律不下结论（0）。
-                                        verdict = DeadShareVerdict(ex);
-                                    }
-                                    catch
-                                    {
-                                        // 网络问题 ≠ 失效，别把好好的链接标红。
-                                        verdict = 0;
-                                    }
-                                }
-                                else
-                                {
-                                    // Unknown：连不上或者需要提取码才能判断 —— 不下结论。
-                                    verdict = 0;
-                                }
+                                // 八家统一判据：只有服务端明确说分享被删/取消才判失效；
+                                // 提取码错/缺、空目录、网络/限流/登录态一律不算失效。
+                                verdict = await ProbeShareVerdictAsync(p, shareRef).ConfigureAwait(false);
                             }
                             catch (QuarkApiException ex)
                             {
                                 // QuarkApiException 里既有「分享不存在 / 已过期 / 提取码被改」
-                                // 这种**明确拒绝**（失效最硬的证据），也有 429/5xx/超时/401。
-                                // 2026-12-04：交给同一份判据分开 —— 后者不再写进 state.json。
                                 verdict = DeadShareVerdict(ex);
                             }
                             catch
@@ -322,9 +255,8 @@ namespace GeZi
                             if (verdict == 0) return;
                             string vkey = FavoriteStore.ValidityKey(entry.PanKind, entry.ShareId);
                             lock (verdicts) verdicts[vkey] = verdict;
-                            if (verdict == 1) return;
 
-                            // 回到 UI 线程改标签；代次变了说明面板已经重建，这一行作废。
+                            // 回到 UI 线程改标签：有效=收起旧红标，失效=点亮；代次变了说明面板已经重建，这一行作废。
                             try
                             {
                                 // 用 `_ =` 丢掉 DispatcherOperation：它在 .NET 4.5+ 是可 await 的，
@@ -337,7 +269,8 @@ namespace GeZi
                                     if (badges == null) return;
                                     foreach (var b in badges)
                                     {
-                                        if (b != null) b.Visibility = Visibility.Visible;
+                                        if (b != null)
+                                            b.Visibility = verdict == 2 ? Visibility.Visible : Visibility.Collapsed;
                                     }
                                 }));
                             }
@@ -377,7 +310,7 @@ namespace GeZi
             var icon = new Border
             {
                 Width = 34, Height = 34,
-                CornerRadius = new CornerRadius(9),
+                CornerRadius = new CornerRadius(8),
                 BorderThickness = new Thickness(1),
                 VerticalAlignment = VerticalAlignment.Center,
             };
@@ -408,13 +341,6 @@ namespace GeZi
 
             var meta = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             // 2026-11-15 用户要求「就地改名」：名字这一块平时是文字，
-            //   右键「重命名」后**原地**变成输入框（光标竖杠 + 全选，直接打字覆盖）。
-            //   点名字本身也能进编辑态（不用右键）。
-            // ⚠️ 收藏的是「分享」时，平时显示的是网盘名（如「夸克网盘 分享」），
-            //   但真正要改的是这条收藏自己的名字（it.Name）——
-            //   所以：显示态优先用 it.Name（改名后立刻看得见），
-            //   it.Name 为空（刚收藏、还没名字）时才退回「网盘名 分享」；
-            //   编辑态里放的始终是 it.Name。
             string displayName = !string.IsNullOrEmpty(it.Name)
                 ? it.Name
                 : (it.IsFile ? "" : (panName + " 分享"));
@@ -428,9 +354,6 @@ namespace GeZi
                     string oldName = it.Name ?? "";
                     if (!FavoriteStore.Rename(it, newName)) return false;
                     // ⚠️ 必须把这条收藏对象本身的新名字也更新掉：
-                    //   FavoriteStore.Rename 是按「改名前的名字」定位并写盘的，
-                    //   盘上已经变成新名字了，但内存里这条还是旧名字 ——
-                    //   不更新的话「第二次改名」就再也匹配不上（会误报没成功）。
                     it.Name = newName;
                     Log("已重命名收藏：" + oldName + " → " + newName);
                     NoticeFavorite("已重命名为「" + newName + "」");
@@ -460,7 +383,7 @@ namespace GeZi
             badge.SetResourceReference(Border.BackgroundProperty, "DangerLightBrush");
             // 结论已经落盘（FavoriteEntry.Validity），所以**造行时就先摆上**，
             // 不用再等后台探测 —— 否则每次重开面板都要重跑一遍网络才看得到红标。
-            if (it.Validity == 2) badge.Visibility = Visibility.Visible;
+            if (it.Validity == 2 && it.ValidityVersion >= 2) badge.Visibility = Visibility.Visible;
             string vkey = FavoriteStore.ValidityKey(it.PanKind, it.ShareId);
             List<Border> badges;
             if (!_favoriteBadges.TryGetValue(vkey, out badges))
@@ -527,8 +450,6 @@ namespace GeZi
             var menu = new ContextMenu();
 
             // 同解析历史的右键菜单：这一项没有图标，
-            // 所以套 TrayMenuItem（纯文字紧凑模板），
-            // 免得左边空出隐式样式那个固定 22px 图标列。
             var del = new MenuItem { Header = "删除这条收藏", Style = Application.Current.TryFindResource("TrayMenuItem") as Style };
             del.Click += (s, e) =>
             {
@@ -542,8 +463,6 @@ namespace GeZi
             };
 
             // 2026-11-15 用户要求：收藏夹里的条目也能右键重命名。
-            //   只改显示名，ShareId / RelDir / Fid 一律不动 —— 那是这条收藏的身份。
-            //   ⚠️ 是**就地编辑**（名字原地变输入框、光标竖杠 + 全选），不是弹框。
             var rename = new MenuItem { Header = "重命名", Style = Application.Current.TryFindResource("TrayMenuItem") as Style };
             rename.Click += (s, e) =>
             {
@@ -562,18 +481,13 @@ namespace GeZi
 
 
         // ============================================================
-        //  收藏链接（链接输入框右键）
-        // ============================================================
 
-        /// <summary>
-        /// 链接输入框右键「收藏链接」。
-        /// ⚠️ 收藏的是**这段文字指向的那个分享**，所以要先从文字里把分享 ID 抠出来。
-        /// </summary>
-        private void OnFavoriteLinkClick(object sender, RoutedEventArgs e)
+        /// <summary>链接输入框右键「收藏链接」。</summary>
+        internal void OnFavoriteLinkClick(object sender, RoutedEventArgs e)
         {
             try
             {
-                string raw = LinkBox != null ? LinkBox.Text.Trim() : "";
+                string raw = _downloadPage.LinkBox != null ? _downloadPage.LinkBox.Text.Trim() : "";
                 if (string.IsNullOrEmpty(raw))
                 {
                     NoticeFavorite("输入框里没有内容，没法收藏");
@@ -641,19 +555,13 @@ namespace GeZi
 
 
         // ============================================================
-        //  收藏文件（文件列表右键）
-        // ============================================================
 
-        /// <summary>
-        /// 文件列表右键「收藏文件」。
-        /// 存下：分享 ID + 提取码 + 分享进入点 + 该文件在分享内的相对目录 + 文件名与 fid。
-        /// 点开时靠这些重新解析并**下钻定位**到那个文件。
-        /// </summary>
-        private void OnFavoriteFileClick(object sender, RoutedEventArgs e)
+        /// <summary>文件列表右键「收藏文件」。</summary>
+        internal void OnFavoriteFileClick(object sender, RoutedEventArgs e)
         {
             try
             {
-                var sel = FileList != null ? FileList.SelectedItem as ShareFileItem : null;
+                var sel = _downloadPage.FileList != null ? _downloadPage.FileList.SelectedItem as ShareFileItem : null;
                 if (sel == null)
                 {
                     NoticeFavorite("先选中一个文件再收藏");
@@ -671,9 +579,7 @@ namespace GeZi
                 string passcode = _share.ShareRef != null ? (_share.ShareRef.Passcode ?? "") : (_share.Passcode ?? "");
                 string startFid = string.IsNullOrEmpty(_share.StartFid) ? "0" : _share.StartFid;
 
-                // 当前浏览路径在分享内的相对目录（相对分享进入点 _share.StartFid）。
                 // ⚠️ 不能用 _files 里的 RelDir —— 那个字段只在递归收集（CollectFilesAsync）
-                //    时填，列表页显示的行它是空的。
                 string relDir = CurrentShareRelDir();
 
                 var entry = new FavoriteEntry
@@ -709,8 +615,6 @@ namespace GeZi
 
 
         // ============================================================
-        //  点开一条收藏
-        // ============================================================
 
         /// <summary>点收藏里的一条 = 重新打开那个分享（文件则顺带定位过去）。</summary>
         private void OnFavoriteItemClick(object sender, RoutedEventArgs e)
@@ -744,10 +648,7 @@ namespace GeZi
             FillAndParse(url, it.Passcode);
         }
 
-        /// <summary>
-        /// 解析成功后的下钻定位（收藏的是**文件**时才需要）。
-        /// 由 ParseShareCoreAsync 在解析成功后调用。
-        /// </summary>
+        /// <summary>解析成功后的下钻定位（收藏的是**文件**时才需要）。</summary>
         internal void TryDrillToFavoriteTarget()
         {
             string relDir = _pendingFavoriteRelDir;
@@ -805,8 +706,8 @@ namespace GeZi
                 }
                 try
                 {
-                    FileList.SelectedItem = item;
-                    FileList.ScrollIntoView(item);
+                    _downloadPage.FileList.SelectedItem = item;
+                    _downloadPage.FileList.ScrollIntoView(item);
                 }
                 catch
                 {
@@ -822,16 +723,25 @@ namespace GeZi
 
 
         // ============================================================
-        //  小工具
-        // ============================================================
 
-        /// <summary>
-        /// 按网盘拼出分享链接。
-        /// ⚠️ 域名必须对：夸克 pan.quark.cn、UC drive.uc.cn、阿里 aliyundrive.com、迅雷 pan.xunlei.com。
-        /// </summary>
+        /// <summary>按网盘拼出分享链接。 ⚠️ 域名必须对：夸克 pan.quark.cn、UC drive.uc.cn、阿里 aliyundrive.com、迅雷 pan.xunlei.com、 移动 yun.139.com、115网盘 ct…</summary>
         internal static string BuildShareUrl(PanKind kind, string shareId, string startFid)
         {
             if (string.IsNullOrEmpty(shareId)) return "";
+
+            // 新四家的分享路径不是 /s/{id}，各按各的形态拼。
+            switch (kind)
+            {
+                case PanKind.C139:
+                    return "https://yun.139.com/shareweb/#/w/i/" + shareId;
+                case PanKind.Pan115:
+                    return "https://115.com/s/" + shareId;
+                case PanKind.Tianyi:
+                    return "https://cloud.189.cn/web/share?code=" + shareId;
+                case PanKind.PikPak:
+                    return "https://mypikpak.com/s/" + shareId;
+            }
+
             string host;
             switch (kind)
             {

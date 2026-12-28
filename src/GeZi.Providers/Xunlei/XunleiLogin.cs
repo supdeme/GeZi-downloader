@@ -1,18 +1,4 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-//
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-//
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Collections.Generic;
@@ -27,12 +13,10 @@ using GeZi.Core.Models;
 
 namespace GeZi.Providers.Xunlei
 {
-    /// <summary>
-    /// 迅雷账号登录结果。
-    /// </summary>
+    /// <summary>迅雷账号登录结果。</summary>
     public sealed class XunleiLoginResult
     {
-        /// <summary>业务访问令牌（<c>api-pan.xunlei.com</c> 的 Authorization）。</summary>
+        /// <summary>业务访问令牌（api-pan.xunlei.com 的 Authorization）。</summary>
         public string AccessToken = "";
 
         /// <summary>刷新令牌 —— 有它就能自动续期，不用天天重新登录。</summary>
@@ -50,26 +34,7 @@ namespace GeZi.Providers.Xunlei
         }
     }
 
-    /// <summary>
-    /// 迅雷账号登录（手机号 + 短信验证码 / 账号密码）。
-    /// <para>
-    /// <b>为什么要有这条路：</b>网页版抓 Cookie 只能拿到 <c>pan_token</c>，
-    /// 它两小时就过期且**没有续期凭据** —— 用户每天都要重新登录。
-    /// 账号登录能拿到 <c>refresh_token</c>，可以长期续期。
-    /// </para>
-    /// <para>
-    /// 协议来自安卓客户端，对照实现：
-    /// <c>refs/wenxi/lib/data/providers/xunlei_login.dart</c>。
-    /// 流程是两段式的：先拿 <c>sessionID</c>（账号密码/短信验证），
-    /// 再用它换业务令牌 —— 中间必须过一次 <c>captcha/init</c>，
-    /// 否则 <c>auth/signin/token</c> 会以验证码无效拒绝。
-    /// </para>
-    /// <para>
-    /// <b>本类不实现任何自动过验证码的逻辑。</b>如果服务端要求滑块/安全验证，
-    /// 会如实抛出 <see cref="XunleiVerificationRequiredException"/>，由界面引导用户
-    /// 在官方页面完成验证。
-    /// </para>
-    /// </summary>
+    /// <summary>迅雷账号登录（手机号 + 短信验证码 / 账号密码）。</summary>
     public sealed class XunleiLoginService : IDisposable
     {
         private readonly HttpClient _http;
@@ -84,16 +49,13 @@ namespace GeZi.Providers.Xunlei
         /// <summary>最近一次失败原因（成功时为空串）。</summary>
         public string LastError { get; private set; }
 
-        /// <summary>设备标识（32 位 hex）。持久化后下次复用，避免被当成新设备触发风控。</summary>
+        /// <summary>设备标识（32 位 hex）。</summary>
         public string DeviceId
         {
             get { return _deviceId; }
         }
 
-        /// <param name="deviceId">
-        /// 已保存的设备标识；传空则新建一个。**务必持久化并复用** ——
-        /// 每次登录都换设备会让服务端判定异常。
-        /// </param>
+        /// <param name="deviceId">已保存的设备标识；传空则新建一个。</param>
         /// <param name="authBase">登录服务根地址（测试时可指向本地 mock）。</param>
         public XunleiLoginService(string deviceId = null, string authBase = null)
         {
@@ -116,14 +78,7 @@ namespace GeZi.Providers.Xunlei
             _http = new HttpClient(_handler) { Timeout = TimeSpan.FromSeconds(30) };
         }
 
-        /// <summary>
-        /// 手机号格式检查：中国大陆 11 位（1 开头），允许带 <c>+86</c> / <c>86</c> 前缀。
-        /// <para>
-        /// 为什么卡这么死：短信接口有频率限制，把明显不是手机号的字符串放过去，
-        /// 会白白消耗一次配额，而且服务端回的错误码和"号码格式错"完全无关，
-        /// 用户根本不知道是自己少打了几位。宁可在本地先拦住。
-        /// </para>
-        /// </summary>
+        /// <summary>手机号格式检查：中国大陆 11 位（1 开头），允许带 +86 / 86 前缀。</summary>
         public static bool IsMobile(string value)
         {
             string digits = NormalizeMobile(value);
@@ -138,10 +93,7 @@ namespace GeZi.Providers.Xunlei
             return true;
         }
 
-        /// <summary>
-        /// 去掉空格与 <c>+86</c> / <c>86</c> 国家码，返回纯数字串。
-        /// 服务端要的是裸号码，带国家码会被判成无效号码。
-        /// </summary>
+        /// <summary>去掉空格与 +86 / 86 国家码，返回纯数字串。</summary>
         public static string NormalizeMobile(string value)
         {
             if (string.IsNullOrEmpty(value))
@@ -160,11 +112,7 @@ namespace GeZi.Providers.Xunlei
             return digits;
         }
 
-        /// <summary>
-        /// 第一步（短信）：给手机号发验证码。
-        /// 成功返回 true，并把 <c>creditkey</c>/<c>token</c> 暂存在实例里，
-        /// 供 <see cref="VerifySmsAsync"/> 使用。
-        /// </summary>
+        /// <summary>第一步（短信）：给手机号发验证码。</summary>
         public async Task<bool> SendSmsAsync(string mobile, CancellationToken cancel = default)
         {
             LastError = "";
@@ -243,39 +191,8 @@ namespace GeZi.Providers.Xunlei
         /// <summary>待验证的手机号（sendSms 与 smslogin 必须一致）。</summary>
         private string _pendingMobile = "";
 
-        /// <summary>
-        /// 账号密码登录（一步到位）。
-        /// <para>部分账号会被要求安全验证，此时返回 null 并设置 <see cref="LastError"/>。</para>
-        /// </summary>
-        public async Task<XunleiLoginResult> PasswordAsync(string userName, string password,
-            CancellationToken cancel = default)
-        {
-            LastError = "";
 
-            string account = (userName ?? "").Trim();
-            if (account.Length == 0 || string.IsNullOrEmpty(password))
-            {
-                LastError = "请输入账号和密码。";
-                return null;
-            }
-
-            var body = XunleiProtocol.BaseBody(_deviceId, XunleiConstants.PasswordSdkVersion);
-            body["userName"] = account;
-            body["passWord"] = password;
-            body["verifyKey"] = "";
-            body["verifyCode"] = "";
-            body["isMd5Pwd"] = "0";
-
-            object res = await PostAsync("/xluser.core.login/v3/login", body,
-                "android-ok-http-client/xl-acc-sdk/version-5.0.13.513006", null, cancel)
-                .ConfigureAwait(false);
-
-            return await FinishAsync(res, account, cancel).ConfigureAwait(false);
-        }
-
-        /// <summary>
-        /// 用 refresh_token 换新的 access_token。返回 null 表示刷新失败（需重新登录）。
-        /// </summary>
+        /// <summary>用 refresh_token 换新的 access_token。</summary>
         public async Task<XunleiLoginResult> RefreshAsync(string refreshToken,
             CancellationToken cancel = default)
         {
@@ -340,19 +257,7 @@ namespace GeZi.Providers.Xunlei
             }
         }
 
-        /// <summary>
-        /// 用**网页登录**的 refresh_token 换新令牌。
-        /// <para>
-        /// 网页 token 与 App token 不是同一套 OAuth 客户端，请求形态完全不同：
-        /// 网页这条是 JSON body + 桌面 UA + Origin/Referer，而且
-        /// <b>必须不带 client_secret</b>；带成 App 那套会被直接拒绝，
-        /// 表现就是「扫码登录完没多久就提示过期」。
-        /// </para>
-        /// <para>
-        /// 对照实现：<c>refs/YunX/app/src/main/kotlin/com/yunx/app/data/network/XunleiApi.kt</c>
-        /// 的 <c>refreshToken</c>（<c>web</c> 分支）。
-        /// </para>
-        /// </summary>
+        /// <summary>用**网页登录**的 refresh_token 换新令牌。</summary>
         public async Task<XunleiLoginResult> RefreshWebAsync(string refreshToken,
             string deviceId, CancellationToken cancel = default)
         {
@@ -422,13 +327,7 @@ namespace GeZi.Providers.Xunlei
             }
         }
 
-        /// <summary>
-        /// 第二段：把登录响应里的 <c>sessionID</c> 换成业务令牌。
-        /// <para>
-        /// 顺序不能颠倒：<c>captcha/init</c> 必须先拿到 <c>captcha_token</c>，
-        /// 再作为 <c>X-Captcha-Token</c> 请求头带给 <c>auth/signin/token</c>。
-        /// </para>
-        /// </summary>
+        /// <summary>第二段：把登录响应里的 sessionID 换成业务令牌。</summary>
         private async Task<XunleiLoginResult> FinishAsync(object login, string userName,
             CancellationToken cancel)
         {
@@ -566,14 +465,7 @@ namespace GeZi.Providers.Xunlei
             return fallback ?? "";
         }
 
-        /// <summary>
-        /// 从失败响应里抽一句**安全**的原因：只取 JSON 的错误字段，绝不回吐响应体原文。
-        /// <para>
-        /// 🚨 换 token 的接口，响应体里可能带 <c>access_token</c> / <c>refresh_token</c>，
-        /// 而这里的结果会进 <see cref="LastError"/> → 界面 → 运行日志。
-        /// 以前是 <c>Truncate(text, 160)</c> 直接截前 160 字，等于把令牌抄进日志。
-        /// </para>
-        /// </summary>
+        /// <summary>从失败响应里抽一句**安全**的原因：只取 JSON 的错误字段，绝不回吐响应体原文。</summary>
         private static string SafeReason(string text, string fallback)
         {
             if (string.IsNullOrEmpty(text))

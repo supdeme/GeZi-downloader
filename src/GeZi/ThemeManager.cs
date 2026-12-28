@@ -1,15 +1,4 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Windows;
@@ -38,27 +27,14 @@ namespace GeZi
         Dark = 2,
     }
 
-    /// <summary>
-    /// 主题切换器（2026-10-04 新增）。
-    /// 整个主题系统只有两个色源：<c>Resources/Colors.Light.xaml</c> 与
-    /// <c>Resources/Colors.Dark.xaml</c>（键名逐一对齐）。切换时**只把这一层字典换掉**：
-    /// <c>Brushes.xaml</c> 里每个画刷的 <c>Color</c> 都是 <c>DynamicResource</c>，
-    /// 会在字典替换后自动重解析 —— 于是界面里 **273 处**引用全部跟着变，
-    /// 不需要重建任何画刷、也不需要重启。
-    /// 那会连 Icons/Styles 一起重建，
-    /// 已附着在这些资源上的控件（尤其 <c>Style</c>）可能拿不到新实例；
-    /// 只换 Color 层是最小改动面。
-    /// ⚠️ <c>Application.Current.Resources.MergedDictionaries</c> 的**顺序不能乱**：
-    /// Brushes 必须排在 Colors **之后**（它引用 Colors 的键）。
-    /// 所以这里是**原位替换**，不是删除后追加。
-    /// </summary>
+    /// <summary>主题切换器（2026-10-04 新增）。</summary>
     internal static class ThemeManager
     {
         /// <summary>把 Colors 字典的 Source 指向对应主题文件（相对 pack URI）。</summary>
         private const string LightSource = "Resources/Colors.Light.xaml";
         private const string DarkSource = "Resources/Colors.Dark.xaml";
 
-        /// <summary>主题真正生效后触发（参数 = 实际生效的是不是深色）。供托盘图标等需要重绘的东西订阅。</summary>
+        /// <summary>主题真正生效后触发（参数 = 实际生效的是不是深色）。</summary>
         public static event Action<bool> ThemeChanged;
 
         private static bool _hooked;
@@ -75,19 +51,14 @@ namespace GeZi
 
         // ================= 对外入口 =================
 
-        /// <summary>
-        /// 启动时调用一次：把配置里的主题应用上去，并（只在 System 模式下）挂系统监听。
-        /// ⚠️ 必须在 <c>Application.Resources</c> 已加载后调用。
-        /// </summary>
+        /// <summary>启动时调用一次：把配置里的主题应用上去，并（只在 System 模式下）挂系统监听。</summary>
         public static void Initialize(AppTheme theme)
         {
             EnsureDictionaryShape();
             Apply(theme, persist: false);
         }
 
-        /// <summary>
-        /// 用户在设置里切换主题。会立即生效，并通知调用方去持久化配置。
-        /// </summary>
+        /// <summary>用户在设置里切换主题。会立即生效，并通知调用方去持久化配置。</summary>
         public static void SetTheme(AppTheme theme)
         {
             if (_current == theme) return;
@@ -122,6 +93,7 @@ namespace GeZi
             SwapColorsDictionary(wantDark);
             IsDarkEffective = wantDark;
 
+
             // 系统监听：只在 System 模式下需要（其它模式下系统变了也不该影响我们）
             UpdateSystemHook(theme == AppTheme.System);
 
@@ -135,21 +107,7 @@ namespace GeZi
             if (tcb != null) tcb(wantDark);
         }
 
-        /// <summary>
-        /// 把 MergedDictionaries 里那个 Colors 字典的 Source 换成目标主题。
-        /// 用**原位替换**保证它在 Brushes 之前（Brushes 依赖它的键）。
-        /// 🚨🚨
-        /// 只换 Colors 字典是**不够的**！实测（`tmp-links` 渲染宿主 + 像素采样）：
-        ///   - 换完 Colors 后 `TryFindResource("AppBgColor")` 确实返回新值 #FF1A1D23 ✅
-        ///   - 但 `TryFindResource("AppBgBrush").Color` **仍是旧的 #FFF5F6FA** ❌
-        /// 原因：`Brushes.xaml` 里 `<SolidColorBrush Color="{DynamicResource AppBgColor}"/>`
-        /// 的 DynamicResource 是在**该字典首次被解析时**解析一次的；兄弟字典被整体替换
-        /// **不会**让它失效重算（WPF 的失效传播是按"同一个字典实例被改动"来的）。
-        /// → **必须把 Brushes 字典也原位重挂一次**，它的 SolidColorBrush 才会照着
-        ///   新 Colors 重新求值。（重挂后实测 AppBgBrush = #FF1A1D23 ✅）
-        /// ⚠️ 顺序：先 Colors，再 Brushes —— 否则 Brushes 重建时取到的还是旧 Color。
-        /// ⚠️ 同理，若以后在 Colors 之后还有别的"引用 Colors"的字典，也要一起重挂。
-        /// </summary>
+        /// <summary>把 MergedDictionaries 里那个 Colors 字典的 Source 换成目标主题。</summary>
         private static void SwapColorsDictionary(bool dark)
         {
             var app = Application.Current;
@@ -167,9 +125,7 @@ namespace GeZi
                 string src = d.Source.OriginalString;
                 if (!IsColorsSource(src)) continue;
 
-                // 已经是目标主题 → 无需替换
                 // （⚠️ 必须比较"文件名"，不能比较整串 OriginalString：
-                //   同一个文件可能写成不同的相对/绝对形式，比字符串会误判。）
                 if (SourceMatches(src, want)) { colorsSwapped = true; break; }
 
                 // 原位替换：new ResourceDictionary { Source = ... } 即可
@@ -189,10 +145,7 @@ namespace GeZi
             RemountBrushes();
         }
 
-        /// <summary>
-        /// 原位重挂 Brushes 字典（见 <see cref="SwapColorsDictionary"/> 里的实测说明）。
-        /// 保持它在 MergedDictionaries 中的**位置不变**（必须在 Colors 之后、其余之前）。
-        /// </summary>
+        /// <summary>原位重挂 Brushes 字典（见 里的实测说明）。</summary>
         private static void RemountBrushes()
         {
             var app = Application.Current;
@@ -230,11 +183,7 @@ namespace GeZi
 
         // ================= 系统主题 =================
 
-        /// <summary>
-        /// 读注册表判断系统是否为深色。Win10 1809+ / Win11 都有这个值。
-        /// 读不到时**保守返回 false（亮色）** —— 这也是本程序原本的观感，
-        /// 万一在某些精简系统上读不到，用户看到的至少不是个意外的黑界面。
-        /// </summary>
+        /// <summary>读注册表判断系统是否为深色。</summary>
         public static bool IsSystemDark()
         {
             try
@@ -274,11 +223,7 @@ namespace GeZi
             }
         }
 
-        /// <summary>
-        /// ⚠️ 这个事件在**独立线程**上触发（SystemEvents 有自己的消息循环），
-        /// 必须切回 UI 线程再动资源字典，否则会抛 InvalidOperationException
-        /// （"调用线程无法访问此对象，因为另一个线程拥有该对象"）。
-        /// </summary>
+        /// <summary>⚠️ 这个事件在**独立线程**上触发（SystemEvents 有自己的消息循环）， 必须切回 UI 线程再动资源字典，否则会抛 InvalidOperationException （"调用线程无法访问此对象，因为另…</summary>
         private static void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
         {
             // 只关心与配色有关的两类；其它偏好（鼠标、键盘…）直接忽略
@@ -313,11 +258,7 @@ namespace GeZi
             }));
         }
 
-        /// <summary>
-        /// 启动期自检：确认 Colors 字典存在且排在 Brushes 之前。
-        /// 顺序错了（Brushes 先于 Colors）会让画刷取不到 Color →
-        /// 控件回退到系统默认色，在深色模式下往往表现为刺眼的白块。
-        /// </summary>
+        /// <summary>启动期自检：确认 Colors 字典存在且排在 Brushes 之前。</summary>
         private static void EnsureDictionaryShape()
         {
             var app = Application.Current;

@@ -1,32 +1,17 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Collections.Generic;
 
 namespace GeZi.Core.Support
 {
-    /// <summary>
-    /// 一条「风控参谋」样本：某次下载任务结束时的观测记录。
-    /// 被动采集，不主动探测 —— 只在用户真实下载结束后记一笔，
-    /// 数据是白捡的，不冒任何额外风控风险。
-    /// </summary>
+    /// <summary>一条「风控参谋」样本：某次下载任务结束时的观测记录。</summary>
     public sealed class AdvisorSample
     {
-        /// <summary>网盘（<c>GeZi.Core.Api.PanKind</c> 的整数值）。</summary>
+        /// <summary>网盘（GeZi.Core.Api.PanKind 的整数值）。</summary>
         public int PanKind { get; set; }
 
-        /// <summary>任务实际启用的并发连接上限（<c>TaskItem.WorkerCount</c>）。</summary>
+        /// <summary>任务实际启用的并发连接上限（TaskItem.WorkerCount）。</summary>
         public int Threads { get; set; }
 
         /// <summary>本次任务的峰值速度（字节/秒）。</summary>
@@ -38,16 +23,14 @@ namespace GeZi.Core.Support
         /// <summary>任务是否完成。</summary>
         public bool Completed { get; set; }
 
-        /// <summary>记录时刻（<c>DateTime.UtcNow.Ticks</c>）。</summary>
+        /// <summary>记录时刻（DateTime.UtcNow.Ticks）。</summary>
         public long TimeTicks { get; set; }
     }
 
-    /// <summary>
-    /// 「风控参谋」对某一家网盘的结论（纯数据，文案由 UI 层拼）。
-    /// </summary>
+    /// <summary>「风控参谋」对某一家网盘的结论（纯数据，文案由 UI 层拼）。</summary>
     public sealed class AdvisorVerdict
     {
-        /// <summary>样本是否足够（有效样本 ≥ <see cref="AdvisorEngine.MinSamples"/>）。</summary>
+        /// <summary>样本是否足够（有效样本 ≥ ）。</summary>
         public bool Ready { get; set; }
 
         /// <summary>有效样本条数（未过期）。</summary>
@@ -66,24 +49,7 @@ namespace GeZi.Core.Support
         public long BestPeakBps { get; set; }
     }
 
-    /// <summary>
-    /// 「风控参谋」纯函数：从一堆下载记录里推出一家网盘的安全并发区间。
-    ///
-    /// <para>
-    /// 三条规则（对应用户拍板）：
-    /// ① <b>保质期衰减</b>：记录带时间戳，超过 <see cref="MaxDays"/> 天直接丢弃，
-    ///    超过 <see cref="FreshDays"/> 天权重减半（只在峰值打平时做 tie-break）。
-    /// ② <b>失败记忆优先</b>：只要某个并发档出现过停滞/失败，它就是「红线」，
-    ///    该档及以上直接标红、建议区间上限永远压在红线之下 —— 绝不建议重踩。
-    /// ③ <b>冷启动兜底</b>：有效样本不足 <see cref="MinSamples"/> 条时 <c>Ready=false</c>，
-    ///    卡片退回显示磁盘介质，不瞎给建议。
-    /// </para>
-    ///
-    /// <para>
-    /// 抽成 Core 纯函数是为了能自检：三条规则 + 边界（红线压档 / 全失败 / 样本不足）
-    /// 都是纯算术，不需要 WPF 也不需要真实下载就能穷举验证。
-    /// </para>
-    /// </summary>
+    /// <summary>「风控参谋」纯函数：从一堆下载记录里推出一家网盘的安全并发区间。</summary>
     public static class AdvisorEngine
     {
         /// <summary>开始参谋所需的最少有效样本数（用户拍板 3 次起）。</summary>
@@ -108,10 +74,7 @@ namespace GeZi.Core.Support
             public int Fresh;   // 新鲜样本计数（tie-break 用）
         }
 
-        /// <summary>
-        /// 按网盘聚合后的参谋入口：先把样本过滤到指定网盘 + 保质期内，再走
-        /// <see cref="Advise"/> 的核心逻辑。抽出来单独一个重载，方便 UI 一次传全量。
-        /// </summary>
+        /// <summary>按网盘聚合后的参谋入口：先把样本过滤到指定网盘 + 保质期内，再走 的核心逻辑。</summary>
         public static AdvisorVerdict AdviseFor(IList<AdvisorSample> samples, int panKind, long nowTicks)
         {
             var filtered = new List<AdvisorSample>();
@@ -129,9 +92,7 @@ namespace GeZi.Core.Support
             return Advise(filtered, nowTicks);
         }
 
-        /// <summary>
-        /// 核心参谋：入参必须是「同一家网盘、且已过滤掉过期样本」的列表。
-        /// </summary>
+        /// <summary>核心参谋：入参必须是「同一家网盘、且已过滤掉过期样本」的列表。</summary>
         public static AdvisorVerdict Advise(IList<AdvisorSample> samples, long nowTicks)
         {
             var v = new AdvisorVerdict();

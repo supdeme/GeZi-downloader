@@ -1,18 +1,4 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-//
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-//
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Collections.Generic;
@@ -22,50 +8,33 @@ using System.Text;
 
 namespace GeZi.Services
 {
-    /// <summary>
-    /// 把多个网盘、多个账号的凭证打包成一个 zip。
-    /// <para>
-    /// 结构（用户 2026-10-26 指定）：
-    /// <code>
-    /// GeZi-Cookies-20261026-221500.zip
-    /// ├── quark/   夸克昵称.txt
-    /// ├── uc/      UC昵称.txt
-    /// ├── aliyun/  阿里昵称.txt
-    /// └── xunlei/  迅雷昵称.txt
-    /// </code>
-    /// 四个文件夹固定存在（该家一个账号都没勾也建空目录），
-    /// 这样用户拿到包一眼就知道"四家都在这里"，不会以为漏导了。
-    /// </para>
-    /// </summary>
+    /// <summary>把多个网盘、多个账号的凭证打包成一个 zip。</summary>
     public static class CookieExportPack
     {
         /// <summary>一个待导出的账号。</summary>
         public sealed class Item
         {
-            /// <summary>网盘英文名，也是 zip 里的文件夹名（quark / uc / aliyun / xunlei）。</summary>
+            /// <summary>网盘英文名，也是 zip 里的文件夹名（quark / uc / aliyun / xunlei / c139 / pan115 / tianyi / pikpak）。</summary>
             public string Folder { get; set; } = "";
 
-            /// <summary>账号展示名，用作文件名。空则回退成 <c>account-N</c>。</summary>
+            /// <summary>账号展示名，用作文件名。</summary>
             public string AccountName { get; set; } = "";
 
             /// <summary>凭证明文（Cookie 串 / 令牌串）。</summary>
             public string Secret { get; set; } = "";
 
-            /// <summary>
-            /// 附加凭证（可空）。目前只用于阿里云盘：<c>DeviceId</c> 与
-            /// <c>DevicePrivateKey</c> 是设备签名的一部分，**缺了它们导出的阿里凭证换台机器用不了**
-            /// —— 每次请求都要用私钥签 secp256k1 摘要，没有私钥就只能重新走一遍登录。
-            /// 序列化成每行 <c>key=value</c>，附在 Secret 之后，用空行分隔。
-            /// </summary>
+            /// <summary>附加凭证（可空）。</summary>
             public System.Collections.Generic.IDictionary<string, string> Extra { get; set; }
         }
 
-        /// <summary>四个固定文件夹名，顺序即 zip 里的顺序。</summary>
-        public static readonly string[] Folders = { "quark", "uc", "aliyun", "xunlei" };
+        /// <summary>八个固定文件夹名，顺序即 zip 里的顺序。</summary>
+        public static readonly string[] Folders =
+        {
+            "quark", "uc", "aliyun", "xunlei",
+            "c139", "pan115", "tianyi", "pikpak",
+        };
 
-        /// <summary>
-        /// 写出 zip，返回最终路径。失败抛异常，由调用方转成提示。
-        /// </summary>
+        /// <summary>写出 zip，返回最终路径。</summary>
         public static string Create(string zipPath, IList<Item> items)
         {
             if (string.IsNullOrWhiteSpace(zipPath))
@@ -80,7 +49,7 @@ namespace GeZi.Services
                 using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
                 using (var zip = new ZipArchive(fs, ZipArchiveMode.Create))
                 {
-                    // ① 先把四个文件夹建出来（ZipArchive 里"空目录"靠一个以 / 结尾的空条目表达）。
+                    // ① 先把八个文件夹建出来（ZipArchive 里"空目录"靠一个以 / 结尾的空条目表达）。
                     foreach (string folder in Folders)
                     {
                         string probe = folder + "/";
@@ -163,7 +132,7 @@ namespace GeZi.Services
             }
         }
 
-        /// <summary>把网盘标识归一到四个固定文件夹名；认不出返回空串（该条会被跳过）。</summary>
+        /// <summary>把网盘标识归一到八个固定文件夹名；认不出返回空串（该条会被跳过）。</summary>
         private static string NormalizeFolder(string raw)
         {
             if (string.IsNullOrWhiteSpace(raw)) return "";
@@ -176,14 +145,21 @@ namespace GeZi.Services
                 case "ali": return "aliyun";
                 case "xunlei":
                 case "xl": return "xunlei";
+                case "c139":
+                case "139":
+                case "caiyun": return "c139";
+                case "pan115":
+                case "ct": return "pan115";
+                case "tianyi":
+                case "189":
+                case "ty": return "tianyi";
+                case "pikpak":
+                case "pp": return "pikpak";
                 default: return "";
             }
         }
 
-        /// <summary>
-        /// 把账号名变成合法文件名：去掉 Windows 不允许的字符与控制字符，
-        /// 去掉结尾的点和空格（Windows 会静默截断），并限长避免路径超限。
-        /// </summary>
+        /// <summary>把账号名变成合法文件名：去掉 Windows 不允许的字符与控制字符， 去掉结尾的点和空格（Windows 会静默截断），并限长避免路径超限。</summary>
         private static string SanitizeFileName(string raw)
         {
             if (string.IsNullOrEmpty(raw)) return "";

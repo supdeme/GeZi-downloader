@@ -24,7 +24,7 @@
         <Setter Property="Height" Value="6"/>
         <Setter Property="Minimum" Value="0"/>
         <Setter Property="Maximum" Value="100"/>
-        <Setter Property="Background" Value="{DynamicResource SurfaceSunkenBrush}"/>
+        <Setter Property="Background" Value="{DynamicResource BorderBrushSoft}"/>
         <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}"/>
         <Setter Property="Template">
             <Setter.Value>
@@ -82,7 +82,7 @@
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="Bd" Property="Background"
-                                    Value="{DynamicResource SurfaceAltBrush}"/>
+                                    Value="{DynamicResource SurfaceSunkenBrush}"/>
                         </Trigger>
                         <Trigger Property="IsSelected" Value="True">
                             <Setter TargetName="Bd" Property="Background"
@@ -188,7 +188,7 @@
         <Setter Property="Background" Value="{DynamicResource SurfaceBrush}"/>
         <Setter Property="BorderBrush" Value="{DynamicResource BorderBrushSoft}"/>
         <Setter Property="BorderThickness" Value="1,0,1,1"/>
-        <Setter Property="CornerRadius" Value="0,0,10,10"/>
+        <Setter Property="CornerRadius" Value="0,0,12,12"/>
         <Setter Property="SnapsToDevicePixels" Value="True"/>
     </Style>
 
@@ -205,13 +205,13 @@
             <Setter.Value>
                 <ControlTemplate TargetType="ListBoxItem">
                     <Border x:Name="Bd" Background="Transparent"
-                            CornerRadius="6" Margin="4,1" Padding="10,0" MinHeight="30">
+                            CornerRadius="8" Margin="4,1" Padding="10,0" MinHeight="32">
                         <ContentPresenter VerticalAlignment="Center"/>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="Bd" Property="Background"
-                                    Value="{DynamicResource SurfaceAltBrush}"/>
+                                    Value="{DynamicResource SurfaceSunkenBrush}"/>
                         </Trigger>
                         <Trigger Property="IsSelected" Value="True">
                             <Setter TargetName="Bd" Property="Background"
@@ -283,7 +283,7 @@
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="Bd" Property="Background"
-                                    Value="{DynamicResource SurfaceAltBrush}"/>
+                                    Value="{DynamicResource SurfaceSunkenBrush}"/>
                             <Setter TargetName="Ico" Property="Stroke"
                                     Value="{DynamicResource TextPrimaryBrush}"/>
                         </Trigger>
@@ -340,7 +340,7 @@
                         </Trigger>
                         <Trigger Property="IsSelected" Value="True">
                             <Setter TargetName="Bd" Property="BorderBrush"
-                                    Value="{DynamicResource TextPrimaryBrush}"/>
+                                    Value="{DynamicResource BorderBrushStrong}"/>
                             <Setter TargetName="Bd" Property="Background"
                                     Value="{DynamicResource SurfaceSunkenBrush}"/>
                         </Trigger>
@@ -399,31 +399,32 @@
            · 行间 4px 间距，一眼能数清几条；
            · 内容由 ItemTemplate 负责三段式排版（复选框 / 文本 / 状态）。
     -->
+    <!-- 2026-12-26（用户：「未完成的任务窗口太丑，要大幅改好看」）：
+         改成与「下载历史」同一套行卡片：圆角 12、白底 Surface 浮在 DialogBg 上、
+         悬停 SurfaceAlt、选中 PrimaryLight、手型光标。 -->
     <Style x:Key="PendingListItem" TargetType="ListBoxItem">
         <Setter Property="Padding" Value="0"/>
-        <Setter Property="Margin" Value="0,0,0,4"/>
+        <Setter Property="Margin" Value="0,0,0,6"/>
         <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
         <Setter Property="SnapsToDevicePixels" Value="True"/>
         <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+        <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ListBoxItem">
                     <Border x:Name="Bd"
-                            CornerRadius="8"
-                            Background="Transparent"
+                            CornerRadius="12"
+                            Background="{DynamicResource SurfaceBrush}"
                             BorderBrush="Transparent"
                             BorderThickness="1"
-                            Padding="12,9">
-                        <ContentPresenter/>
+                            Padding="12,10">
+                        <ContentPresenter VerticalAlignment="Center"/>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="Bd" Property="Background"
                                     Value="{DynamicResource SurfaceAltBrush}"/>
                         </Trigger>
-                        <!-- 2026-12-05：选中态从「浅蓝底 + 蓝桁边」改成**单一浅蓝底**。
-                             旧样子是名副其实的「系统选中框」——用面积表达选中，
-                             不用再画一圈轮廓。 -->
                         <Trigger Property="IsSelected" Value="True">
                             <Setter TargetName="Bd" Property="Background"
                                     Value="{DynamicResource PrimaryLightBrush}"/>

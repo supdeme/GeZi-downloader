@@ -1,18 +1,4 @@
 // GeZi - 鸽子下载器
-// Copyright (C) 2026 Yi Yuan
-//
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-//
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 using System;
 using System.Collections.Generic;
@@ -24,17 +10,7 @@ using System.Threading.Tasks;
 
 namespace GeZi.DownloadEngine.Resume;
 
-/// <summary>
-/// 把续传状态存成目标文件旁边的一个文本文件（<c>&lt;key&gt;.geziresume</c>）。
-///
-/// 为什么用手写文本格式而不是 JSON：
-/// net48 下可用的 JSON 序列化（<c>JavaScriptSerializer</c> / <c>DataContractJsonSerializer</c>）
-/// 要么要额外程序集引用、要么要给每个类打 <c>[DataContract]</c>，而这里的结构极简单
-/// （一个总长 + 一个标识 + 一串三元组）。手写格式零依赖、解析快、出问题时能直接肉眼查，
-/// 也避免了「反序列化异常导致续传整份失效」这种连锁故障。
-///
-/// 写入用「先写临时文件再原子替换」：进程在写状态时被杀不会留下半截文件。
-/// </summary>
+/// <summary>把续传状态存成目标文件旁边的一个文本文件（&lt;key&gt;.geziresume）。</summary>
 public sealed class FileResumeStore : IResumeStore
 {
     /// <summary>无状态单例（行为只取决于传入的 key 路径）。</summary>
@@ -43,14 +19,7 @@ public sealed class FileResumeStore : IResumeStore
     private const string Magic = "GZRESUME";
     private const string Extension = ".geziresume";
 
-    /// <summary>
-    /// 可选的日志出口（与 <c>HistoryStore.LogSink</c> 同一套，由 MainWindow 启动时挂上）。
-    /// <para>
-    /// 🚨 2026-12-04：原来这里的读、写失败全是裸 <c>catch {}</c> ——
-    /// 用户报「续传文件消失 / 续传没接上」时，日志里一个字都没有，
-    /// 只能靠猜是磁盘满、权限、还是盘掉线。现在两类失败都留痕。
-    /// </para>
-    /// </summary>
+    /// <summary>可选的日志出口（与 HistoryStore.LogSink 同一套，由 MainWindow 启动时挂上）。</summary>
     public static Action<string> LogSink { get; set; }
 
     private static void Report(string msg)
@@ -92,6 +61,28 @@ public sealed class FileResumeStore : IResumeStore
             {
                 cancel.ThrowIfCancellationRequested();
                 TryDelete(StatePathOf(key));
+            },
+            cancel);
+    }
+
+    public Task ArchiveAsync(string key, string reason, CancellationToken cancel)
+    {
+        return Task.Run(
+            () =>
+            {
+                cancel.ThrowIfCancellationRequested();
+                string path = StatePathOf(key);
+                if (!File.Exists(path)) return;
+                // 归档名：原路径 + .stale-yyyyMMddHHmmss。什么都不删，只是让它不再被加载。
+                string stamp = DateTime.Now.ToString("yyyyMMddHHmmss");
+                string target = path + ".stale-" + stamp;
+                int n = 1;
+                while (File.Exists(target))
+                {
+                    target = path + ".stale-" + stamp + "-" + n;
+                    n++;
+                }
+                File.Move(path, target);
             },
             cancel);
     }
@@ -315,9 +306,6 @@ public sealed class FileResumeStore : IResumeStore
             }
 
             // 🚨 真原子替换。原来的写法是「TryDelete(path) 然后 File.Move(tmp, path)」，
-            // 那两步之间被杀 / 断电 = 新旧两份都没了（旧已删、新还没改名），
-            // 续传快照凭空消失，用户重开软件就只能从头下。
-            // File.Replace 在 NTFS 上是单次事务性改名，要么旧要么新，不会出现空档。
             if (File.Exists(path))
             {
                 File.Replace(tmp, path, null);
@@ -335,9 +323,7 @@ public sealed class FileResumeStore : IResumeStore
         }
     }
 
-    /// <summary>
-    /// 找到文件末尾的 <c>crc &lt;hex&gt;</c> 行，返回该行在字符串里的起点；没有则返回 -1。
-    /// </summary>
+    /// <summary>找到文件末尾的 crc &lt;hex&gt; 行，返回该行在字符串里的起点；没有则返回 -1。</summary>
     private static int FindTrailingCrc(string text, out string value)
     {
         value = "";
@@ -362,14 +348,7 @@ public sealed class FileResumeStore : IResumeStore
         return lineStart;
     }
 
-    /// <summary>
-    /// 续传文件的内容校验（CRC-32/ISO-HDLC，与 zip 同款多项式）。
-    /// <para>
-    /// 只解决一个问题：分辨「文件不存在」和「文件在、但内容坏了」。
-    /// 被磁盘坏块改掉几位数字的续传表**恰好能解析成功** —— 于是按错误偏移续传，
-    /// 产出「长度对、内容坏」的成品，而校验和比对要等到下载结束才发现，白下一整遍。
-    /// </para>
-    /// </summary>
+    /// <summary>续传文件的内容校验（CRC-32/ISO-HDLC，与 zip 同款多项式）。</summary>
     private static class Crc32
     {
         private static readonly uint[] Table = BuildTable();
@@ -396,10 +375,7 @@ public sealed class FileResumeStore : IResumeStore
         }
     }
 
-    /// <summary>
-    /// 校验器可能是带引号、带空格的 ETag（例如 <c>"abc 123"</c>），
-    /// 用 base64 编码避免解析歧义。
-    /// </summary>
+    /// <summary>校验器可能是带引号、带空格的 ETag（例如 "abc 123"）， 用 base64 编码避免解析歧义。</summary>
     private static string Encode(string value)
     {
         if (string.IsNullOrEmpty(value))

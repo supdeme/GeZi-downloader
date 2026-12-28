@@ -1,18 +1,4 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-//
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-//
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Collections.Generic;
@@ -28,37 +14,18 @@ using GeZi.Providers.Shared;
 
 namespace GeZi.Providers.Uc
 {
-    /// <summary>
-    /// UC 网盘客户端（含免转存取直链）。
-    /// <para>
-    /// <b>协议来源：</b>UC 与夸克同属阿里的 ucpro 后端，接口路径与参数完全一致
-    /// （产品代号 UC 用 <c>pr=UCBrowser</c>，夸克用 <c>pr=ucpro</c>）。本实现照着已验证可用的
-    /// <see cref="QuarkClient"/> 的分享链路写成，只替换域名、UA 与 Cookie 域。
-    /// </para>
-    /// <para>
-    /// <b>免转存：</b><c>POST /1/clouddrive/file/download</c> 带上
-    /// <c>pwd_id</c> + <c>stoken</c> + <c>fids</c> + <c>fids_token</c> 直接返回直链，
-    /// 不需要先把文件保存到自己网盘。这是 UC 相对其它网盘最大的优势。
-    /// </para>
-    /// <para>
-    /// <b>登录态：</b>只需要 Cookie <c>__puus</c>（与夸克同名，但域是 <c>.uc.cn</c>、值不同，
-    /// 两者不能混用）。
-    /// </para>
-    /// </summary>
+    /// <summary>UC 网盘客户端（含免转存取直链）。</summary>
     public sealed class UcDriveClient : IPanProvider, IPanLoginStateSource
     {
         private readonly QuarkSession _session;
         private readonly string _apiBase;
         private string _accountName = "";
-        /// <summary>账号头像 URL（account/info 的 <c>avatarUri</c>），没设头像时为空串。</summary>
+        /// <summary>账号头像 URL（account/info 的 avatarUri），没设头像时为空串。</summary>
         private string _avatarUrl = "";
         private bool _disposed;
 
         /// <param name="cookie">登录 Cookie（需含 __puus）。</param>
-        /// <param name="apiBase">
-        /// API 根地址。默认用真实端点；传别的值可以让客户端指向本地 mock 服务器，
-        /// 从而在**不需要账号**的情况下验证请求构造（路径、CSRF 头、JSON 字段）是否正确。
-        /// </param>
+        /// <param name="apiBase">API 根地址。默认用真实端点；传别的值可以让客户端指向本地 mock 服务器， 从而在**不需要账号**的情况下验证请求构造（路径、CSRF 头、JSON 字段）是否正确。</param>
         public UcDriveClient(string cookie = null, string apiBase = null)
         {
             _apiBase = string.IsNullOrEmpty(apiBase) ? UcConstants.ApiBase : apiBase.TrimEnd('/');
@@ -70,11 +37,7 @@ namespace GeZi.Providers.Uc
             get { return PanKind.Uc; }
         }
 
-        /// <summary>
-        /// 取链接口的查询参数：以 UC 客户端档案为底（pr / fr / sys / ve），
-        /// 叠加本入口的变体。与 <c>QuarkClient.DownloadQuery</c> 同源，
-        /// 保证「取链时声明的客户端身份」与下载时带的头完全一致。
-        /// </summary>
+        /// <summary>取链接口的查询参数：以 UC 客户端档案为底（pr / fr / sys / ve）， 叠加本入口的变体。</summary>
         private static Dictionary<string, string> UcDownloadQuery(params string[] extra)
         {
             var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -120,16 +83,13 @@ namespace GeZi.Providers.Uc
             get { return _accountName ?? ""; }
         }
 
-        /// <summary>UC 的账号身份取自 Cookie（<c>__pus</c>），由 AccountIdentity 解析，这里不给。</summary>
+        /// <summary>UC 的账号身份取自 Cookie（__pus），由 AccountIdentity 解析，这里不给。</summary>
         public string AccountId
         {
             get { return ""; }
         }
 
-        /// <summary>
-        /// 账号头像 URL（account/info 的 <c>avatarUri</c>）。
-        /// 该账号没上传过头像时服务端返回空串 → 界面回退"昵称首字"头像。
-        /// </summary>
+        /// <summary>账号头像 URL（account/info 的 avatarUri）。</summary>
         public string AvatarUrl
         {
             get { return _avatarUrl ?? ""; }
@@ -157,10 +117,7 @@ namespace GeZi.Providers.Uc
             return PanJson.AsString(PanJson.GetPath(res, "data", "stoken")) ?? "";
         }
 
-        /// <summary>
-        /// 列出分享目录（免转存第一步）。
-        /// 自动翻页直到取完；单页失败不会把已取到的结果丢掉。
-        /// </summary>
+        /// <summary>列出分享目录（免转存第一步）。</summary>
         public async Task<IReadOnlyList<PanFileEntry>> ListShareAsync(
             PanShareRef shareRef, string parentFid, CancellationToken cancel = default)
         {
@@ -188,9 +145,6 @@ namespace GeZi.Providers.Uc
                 };
 
                 // 实测：UC 的分享列表是 **POST** 到 /share/sharepage/v2/detail。
-                // 用 GET 打 v2/detail 会返回 405 Method Not Allowed；
-                // 用旧路径 /detail 返回 400（能认但列表语义不同）。
-                // 依据 YunX 的 UCConstants.SHARE_DETAIL_URL。
                 var body = new Dictionary<string, object>
                 {
                     { "pwd_id", shareRef.ShareId },
@@ -233,13 +187,7 @@ namespace GeZi.Providers.Uc
 
         // ---------------- 免转存取直链 ----------------
 
-        /// <summary>
-        /// 免转存取直链：不保存到自己网盘，直接拿下载地址。
-        /// <para>
-        /// 多组查询参数依次尝试 —— 服务端不同入口对 <c>pr/fr/entry</c> 的校验有差异，
-        /// 与夸克那边一致（夸克也是三组依次试）。任一组拿到可用直链即返回。
-        /// </para>
-        /// </summary>
+        /// <summary>免转存取直链：不保存到自己网盘，直接拿下载地址。</summary>
         public async Task<IReadOnlyList<DownloadLink>> GetShareDownloadLinksAsync(
             PanShareRef shareRef, IList<PanFileEntry> files, CancellationToken cancel = default)
         {
@@ -329,20 +277,7 @@ namespace GeZi.Providers.Uc
 
         private string _csrfToken;
 
-        /// <summary>
-        /// 取 CSRF token（可选）。
-        /// <para>
-        /// <b>实测结论：<c>pc-api.uc.cn</c> 上的业务接口不需要 CSRF。</b>
-        /// 不带 <c>x-csrf-token</c> 请求 <c>sharepage/token</c>，服务端正常返回
-        /// <c>{"code":41006,"message":"分享不存在"}</c>（业务错误，说明请求被接受）。
-        /// </para>
-        /// <para>
-        /// 要求 CSRF 的是<b>网页主机</b> <c>drive.uc.cn</c>（返回
-        /// <c>403 {"message":"missing csrf token"}</c>）—— 那是前端自己的路由，
-        /// 不是我们要调的接口。所以这里**不再主动访问首页**（省一次请求），
-        /// 只从用户粘贴的 Cookie 里捡一个 <c>ctoken</c>（有就带上，没有就算了）。
-        /// </para>
-        /// </summary>
+        /// <summary>取 CSRF token（可选）。</summary>
         private Task<string> EnsureCsrfAsync(CancellationToken cancel)
         {
             if (!string.IsNullOrEmpty(_csrfToken))
@@ -356,24 +291,7 @@ namespace GeZi.Providers.Uc
             return Task.FromResult(_csrfToken);
         }
 
-        /// <summary>
-        /// 校验一段 Cookie 是否是有效的 UC 登录态，成功返回昵称。
-        /// <para>
-        /// <b>判据以「本地字段完整性」为主，网络校验只作辅助。</b>
-        /// </para>
-        /// <para>
-        /// 早前这里要求 <c>account/info</c> 返回的 <c>data</c> 必须非空，结果
-        /// <b>已登录的用户也被判成未登录</b>（实测：网页里明明显示了「UC网盘用户」，
-        /// 程序却提示"data 为空"）。原因是 <c>account/info</c> 的返回结构并不稳定，
-        /// 不同接口版本/不同账号状态下 <c>data</c> 可能为空对象，但它并不代表未登录。
-        /// </para>
-        /// <para>
-        /// 参考同类项目 wenxi 的做法（<c>auth.dart</c>）：UC 与夸克一样，
-        /// 判据就是 <b>Cookie 里同时有非空的 <c>__pus</c> 与 <c>__puus</c></b>，
-        /// 不做任何网络请求。Cookie 到底能不能用，最终会在**取链时**暴露，
-        /// 用登录窗口去严格拦截只会把好凭证误判成坏的。
-        /// </para>
-        /// </summary>
+        /// <summary>校验一段 Cookie 是否是有效的 UC 登录态，成功返回昵称。</summary>
         public async Task<(bool ok, string nick, string error)> ValidateCookieAsync(
             string cookie, CancellationToken cancel = default)
         {
@@ -384,8 +302,6 @@ namespace GeZi.Providers.Uc
             }
 
             // ① 本地判据（决定成败）：__pus 与 __puus 都要有且非空
-            //    这是"本地确定没有登录态"，不是服务端拒绝，但它同样只能靠重新登录解决，
-            //    所以归到 Expired（理由写清楚，不会和网络误判混在一起）。
             if (!LooksLikeCompleteUcCookie(cookie))
             {
                 string error = "Cookie 不完整：需要同时包含非空的 " + UcConstants.CookiePus
@@ -417,13 +333,8 @@ namespace GeZi.Providers.Uc
         }
 
         // ---------------- 自有网盘浏览 ----------------
-        // UC 的自有网盘实际上由 QuarkClient(Kind=Uc) 承担（同一套 ucpro 接口）。
-        // 这里补上接口要求的三个成员，是为了让 UcDriveClient 作为 IPanProvider
-        // 仍然自洽 —— 免得以后有人拿它去列自有目录时撞上 NotImplementedException。
 
-        /// <summary>
-        /// 校验登录态并取昵称（复用 <see cref="ValidateCookieAsync"/> 的判据）。
-        /// </summary>
+        /// <summary>校验登录态并取昵称（复用 的判据）。</summary>
         public async Task<(bool ok, string nick)> ValidateAsync(CancellationToken cancel = default)
         {
             var (ok, nick, error) = await ValidateCookieAsync(CookieStr, cancel).ConfigureAwait(false);
@@ -431,10 +342,10 @@ namespace GeZi.Providers.Uc
             return (ok, nick);
         }
 
-        /// <summary>最近一次校验的统一结论（见 <see cref="PanLoginState"/>）。</summary>
+        /// <summary>最近一次校验的统一结论（见 ）。</summary>
         public PanLoginState LoginState { get; private set; } = PanLoginState.Unknown("尚未校验登录态");
 
-        /// <summary>这个实例是否带着完整登录态（判据同 <see cref="LooksLikeCompleteUcCookie"/>）。</summary>
+        /// <summary>这个实例是否带着完整登录态（判据同 ）。</summary>
         private bool HasLoginCredential
         {
             get { return LooksLikeCompleteUcCookie(CookieStr); }
@@ -448,10 +359,7 @@ namespace GeZi.Providers.Uc
 
         private string _lastError = "";
 
-        /// <summary>
-        /// 列自己网盘目录。委托给 <c>QuarkClient(Kind=Uc)</c> —— UC 与夸克同协议，
-        /// 没必要在这里重写一遍分页与错误映射。
-        /// </summary>
+        /// <summary>列自己网盘目录。委托给 QuarkClient(Kind=Uc) —— UC 与夸克同协议， 没必要在这里重写一遍分页与错误映射。</summary>
         public async Task<IReadOnlyList<QuarkFileEntry>> ListOwnDirAsync(
             string parentId, CancellationToken cancel = default)
         {
@@ -462,7 +370,7 @@ namespace GeZi.Providers.Uc
             }
         }
 
-        /// <summary>查容量用量（同样委托给 <c>QuarkClient(Kind=Uc)</c>）。</summary>
+        /// <summary>查容量用量（同样委托给 QuarkClient(Kind=Uc)）。</summary>
         public async Task<PanSpaceInfo> GetSpaceAsync(CancellationToken cancel = default)
         {
             try
@@ -480,14 +388,7 @@ namespace GeZi.Providers.Uc
         }
 
 
-        /// <summary>
-        /// 轻量探测分享是否还有效：**只换 stoken**，不列目录。
-        /// <para>
-        /// 与夸克同协议（同一套 ucpro 后端），所以语义完全一致：
-        /// 换到 stoken = 还有效；服务端说链接无效/提取码错 = 确定失效；
-        /// 网络异常 = 判断不了（不能当失效）。
-        /// </para>
-        /// </summary>
+        /// <summary>轻量探测分享是否还有效：**只换 stoken**，不列目录。</summary>
         public async Task<ShareProbeResult> ProbeShareAsync(
             PanShareRef shareRef, CancellationToken cancel = default)
         {
@@ -513,9 +414,6 @@ namespace GeZi.Providers.Uc
             catch (QuarkApiException ex)
             {
                 // 2026-12-04：原来这里**任何** QuarkApiException 都判「已失效」——
-                // 而它同时带着 429 限流、5xx、超时、401 这些临时错误，
-                // 一次限流就把好好的分享写进 state.json 当「已失效」。
-                // 现在只认「确定失效」的措辞，其余一律 Unknown。
                 return GeZi.Core.Support.ShareProbeClassifier.FromApiException(ex, "UC 网盘");
             }
             catch (Exception)
@@ -543,11 +441,7 @@ namespace GeZi.Providers.Uc
             return "链接已失效或提取码不对";
         }
 
-        /// <summary>
-        /// 取账号昵称 + 头像。同一个 account/info 请求里把 <c>avatarUri</c> 也带出来，
-        /// 免得为了头像再发一次网络请求。
-        /// 任何一步失败都返回空串（拿不到不等于登录失败）。
-        /// </summary>
+        /// <summary>取账号昵称 + 头像。同一个 account/info 请求里把 avatarUri 也带出来， 免得为了头像再发一次网络请求。</summary>
         private static async Task<(string nick, string avatar)> TryFetchAccountAsync(
             string cookie, CancellationToken cancel)
         {
@@ -597,10 +491,7 @@ namespace GeZi.Providers.Uc
             }
         }
 
-        /// <summary>
-        /// 廉价预检：Cookie 里是否同时有 __pus 与 __puus。
-        /// 不发网络请求，用于挡掉"登录过程中的中间态"。
-        /// </summary>
+        /// <summary>廉价预检：Cookie 里是否同时有 __pus 与 __puus。</summary>
         public static bool LooksLikeCompleteUcCookie(string cookie)
         {
             if (string.IsNullOrEmpty(cookie))
@@ -639,8 +530,6 @@ namespace GeZi.Providers.Uc
             string csrf = await EnsureCsrfAsync(cancel).ConfigureAwait(false);
 
             // UC 的前置 ALB 按 TLS ClientHello 指纹过滤：同一份有效 Cookie，
-            // OpenSSL 能拿到 200，.NET 的 SChannel 握手一律被 RST（表现为"发送请求时出错"）。
-            // 所以 uc.cn 上的请求全部走自建 OpenSSL 通道。
             if (full != null && full.IndexOf("uc.cn", StringComparison.OrdinalIgnoreCase) >= 0)
                 return await RequestViaOpenSslAsync(method, full, csrf, body).ConfigureAwait(false);
 
@@ -684,9 +573,7 @@ namespace GeZi.Providers.Uc
             }
         }
 
-        /// <summary>
-        /// 走自建 OpenSSL 通道发一个 UC 接口请求。
-        /// </summary>
+        /// <summary>走自建 OpenSSL 通道发一个 UC 接口请求。</summary>
         /// <remarks>
         /// <c>pc-api.uc.cn</c> 与 <c>pan.quark.cn</c> 同一套前置 ALB，只放行 OpenSSL 的
         /// ClientHello 指纹。这里把 Set-Cookie 合并回会话（只合并非空值，UC 鉴权失败时
@@ -757,7 +644,7 @@ namespace GeZi.Providers.Uc
             return sb.ToString();
         }
 
-        /// <summary>校验返回码。UC 与夸克一样用 <c>code</c> 表达业务状态。</summary>
+        /// <summary>校验返回码。UC 与夸克一样用 code 表达业务状态。</summary>
         private static object Check(object res, string what)
         {
             var d = PanJson.AsDict(res);
@@ -914,11 +801,7 @@ namespace GeZi.Providers.Uc
                 || head.IndexOf("<html", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
-        /// <summary>
-        /// 把 UC 的错误响应整理成一句人话。
-        /// UC 的错误体带一大坨 <c>metadata</c>（埋点信息），原样抛给用户毫无意义；
-        /// 这里只取 <c>code</c> + <c>message</c>，并对常见码给出可操作提示。
-        /// </summary>
+        /// <summary>把 UC 的错误响应整理成一句人话。</summary>
         private static string BuildApiError(string who, HttpResponseMessage resp, string text)
         {
             int status = (int)resp.StatusCode;
@@ -954,20 +837,15 @@ namespace GeZi.Providers.Uc
             return string.Format("{0} 接口返回 HTTP {1}：{2}", who, status, Truncate(text, 200));
         }
 
-        /// <summary>
-        /// UC 分享**免转存**即可取链，不会在用户网盘里留下任何副本 —— 所以这里无事可做。
-        /// 保留空实现是为了满足接口，让上层清理逻辑可以对四家网盘一视同仁地调用。
-        /// </summary>
-        public Task CleanupStoredAsync(IList<string> storedIds, CancellationToken cancel = default(CancellationToken))
+        /// <summary>清理为取链而转存的中转副本。</summary>
+        public async Task CleanupStoredAsync(IList<string> storedIds, CancellationToken cancel = default(CancellationToken))
         {
-            return Task.FromResult(0);
+            if (storedIds == null || storedIds.Count == 0)
+                return;
+            await DeleteFilesAsync(storedIds, cancel).ConfigureAwait(false);
         }
 
-        /// <summary>
-        /// 删除用户网盘里的文件。UC 与夸克同源，复用同一套 recycle/remove 接口。
-        /// <para>⚠️ 主窗口的 UC 路径走的是 QuarkClient（不走这里），
-        /// 这个方法只在「按 PanKind 创建 provider」的场景被调到。</para>
-        /// </summary>
+        /// <summary>删除用户网盘里的文件。UC 与夸克同源，复用同一套 recycle/remove 接口。</summary>
         public async Task DeleteFilesAsync(IList<string> fileIds, CancellationToken cancel = default(CancellationToken))
         {
             if (fileIds == null || fileIds.Count == 0)

@@ -1,18 +1,4 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-//
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-//
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Collections.Generic;
@@ -26,18 +12,7 @@ using GeZi.Services;
 
 namespace GeZi
 {
-    /// <summary>
-    /// 「导出 Cookie」弹窗：四家网盘 + 各自下面的所有账号，可勾选后打成一个 zip。
-    /// <para>
-    /// 用户 2026-10-26 的要求（原话）：「默认选中四个网盘，每个网盘右侧有一个展开的按钮，
-    /// 展开以后能看见这家网盘下面的所有账号」，导出成「一个压缩包，里边有四个文件夹
-    /// 分别是四个网盘的英文名，然后里边有对应的导出的账号」。
-    /// </para>
-    /// <para>
-    /// 为什么单独一个文件：这段 UI 有 ~200 行、且只被一个入口调用，
-    /// 塞进 MainWindow.Account.cs（已 2191 行）只会让它更难读。
-    /// </para>
-    /// </summary>
+    /// <summary>「导出 Cookie」弹窗：四家网盘 + 各自下面的所有账号，可勾选后打成一个 zip。</summary>
     public partial class MainWindow
     {
         /// <summary>一家网盘在弹窗里的勾选状态。</summary>
@@ -57,7 +32,7 @@ namespace GeZi
 
 
         /// <summary>入口：点「导出 Cookie」。</summary>
-        private void OnExportCookies(object sender, RoutedEventArgs e)
+        internal void OnExportCookies(object sender, RoutedEventArgs e)
         {
             try
             {
@@ -83,23 +58,18 @@ namespace GeZi
             DialogChrome.StyleWindow(win, 560, 580);
 
             var root = DialogChrome.DialogRoot();
-            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });                 // 说明
             root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // 列表
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });                 // 按钮
 
-            // ---------- 说明 ----------
-            var tip = DialogChrome.Tip(
-                "勾选要导出的账号，点「导出」打成一个 zip。\n"
-                + "zip 里按网盘分四个文件夹：quark / uc / aliyun / xunlei。\n"
-                + "⚠️ 这些文件等同于账号登录凭证，请勿分享给他人。", 0, 12);
-            Grid.SetRow(tip, 0);
-            root.Children.Add(tip);
-
-            // ---------- 四家 + 账号 ----------
+            // ---------- 八家 + 账号 ----------
             var groups = new List<ExportPanGroup>();
             var listPanel = new StackPanel { Orientation = Orientation.Vertical };
 
-            foreach (var kind in new[] { PanKind.Quark, PanKind.Uc, PanKind.Aliyun, PanKind.Xunlei })
+            foreach (var kind in new[]
+            {
+                PanKind.Quark, PanKind.Uc, PanKind.Aliyun, PanKind.Xunlei,
+                PanKind.C139, PanKind.Pan115, PanKind.Tianyi, PanKind.PikPak,
+            })
             {
                 var g = new ExportPanGroup
                 {
@@ -124,7 +94,7 @@ namespace GeZi
                 Content = listPanel,
                 Padding = new Thickness(0, 0, 4, 0),
             };
-            Grid.SetRow(scroll, 1);
+            Grid.SetRow(scroll, 0);
             root.Children.Add(scroll);
 
             // ---------- 底部按钮 ----------
@@ -148,7 +118,7 @@ namespace GeZi
             var row = DialogChrome.ButtonRow(exportBtn, cancelBtn);
             row.HorizontalAlignment = HorizontalAlignment.Right;
             row.Margin = new Thickness(0, 12, 0, 0);
-            Grid.SetRow(row, 2);
+            Grid.SetRow(row, 1);
             root.Children.Add(row);
 
             win.Content = root;
@@ -160,12 +130,6 @@ namespace GeZi
         private void BuildExportGroupRow(ExportPanGroup g, Panel host)
         {
             // 🚨 2026-10-26 用户反馈（附截图）：「这个界面特别古老的画风」。
-            //   原来的问题：① 复选框是 WPF 默认的方形小框，一眼就是十年前的控件；
-            //   ② 卡片圆角 8、内边距 12,9，四条边贴得紧，没有呼吸感；
-            //   ③ 网盘名和「（2 个账号）」同一字号同一颜色，层级完全平。
-            //   改法：复选框统一套 AppCheckBox（18px 圆角 6 自绘框 + 对勾），
-            //   卡片圆角提到 12、内边距 14,11，账号数改成小胶囊徽章，
-            //   展开按钮加一个方向箭头（收起时朝下、展开时朝上），一眼能看出可点。
             var card = new Border
             {
                 BorderThickness = new Thickness(1),
@@ -195,7 +159,7 @@ namespace GeZi
             var nameText = new TextBlock
             {
                 Text = g.DisplayName,
-                FontSize = 13.5,
+                FontSize = 14,
                 FontWeight = FontWeights.SemiBold,
                 VerticalAlignment = VerticalAlignment.Center,
             };
@@ -205,7 +169,7 @@ namespace GeZi
             // 账号数做成小胶囊：比裸文字更容易扫读，也不会和网盘名抢层级。
             var countPill = new Border
             {
-                CornerRadius = new CornerRadius(6),
+                CornerRadius = new CornerRadius(8),
                 Padding = new Thickness(7, 2, 7, 2),
                 Margin = new Thickness(8, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center,
@@ -214,7 +178,7 @@ namespace GeZi
             var countText = new TextBlock
             {
                 Text = g.Accounts.Count + " 个账号",
-                FontSize = 10.5,
+                FontSize = 11,
                 VerticalAlignment = VerticalAlignment.Center,
             };
             countText.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
@@ -230,13 +194,13 @@ namespace GeZi
             var expandBtn = new Button
             {
                 Style = TryFindResource("GhostButton") as Style,
-                FontSize = 11,
-                Padding = new Thickness(8, 3, 8, 3),
+                FontSize = 12,
+                Padding = new Thickness(10, 4, 10, 4),
                 VerticalAlignment = VerticalAlignment.Center,
                 IsEnabled = g.Accounts.Count > 0,
             };
             var expandContent = new StackPanel { Orientation = Orientation.Horizontal };
-            var expandLabel = new TextBlock { Text = "展开", FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
+            var expandLabel = new TextBlock { Text = "展开", FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
             expandLabel.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
             var chevron = new System.Windows.Shapes.Path
             {
@@ -275,7 +239,7 @@ namespace GeZi
                 {
                     Content = string.IsNullOrEmpty(a.Nick) ? a.Key : a.Nick,
                     IsChecked = true,
-                    FontSize = 12.5,
+                    FontSize = 13,
                     Margin = new Thickness(0, 4, 0, 4),
                 };
                 if (cbStyle != null) ab.Style = cbStyle;
@@ -359,11 +323,6 @@ namespace GeZi
                     };
 
                     // 阿里云盘的凭证必须带上设备标识与私钥，否则换台机器导入后
-                    // 每个请求都签不出 X-Signature，等于导了个废文件。
-                    //
-                    // ⚠️ 设备凭证是**全局单份**（存在 Settings 里，只有最近一次登录那套），
-                    // 不在账号档案里，所以只能配给这家网盘当前主用的那个账号；
-                    // 其余阿里账号只能导出令牌，导入后需要重新走一次登录换新设备。
                     if (g.Kind == PanKind.Aliyun && a.IsPrimary)
                     {
                         var extra = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -399,8 +358,6 @@ namespace GeZi
                 return;
 
             // 🚨 原来这一句没有 try：写 zip 失败（磁盘满 / 目标被占用 / 路径过长）
-            // 会直接把异常抛穿整个点击处理，用户只看到通用的「内部错误」弹窗，
-            // 而且完全不知道导出没成功。
             string path;
             try
             {
@@ -437,6 +394,10 @@ namespace GeZi
                 case PanKind.Uc: return "uc";
                 case PanKind.Aliyun: return "aliyun";
                 case PanKind.Xunlei: return "xunlei";
+                case PanKind.C139: return "c139";
+                case PanKind.Pan115: return "pan115";
+                case PanKind.Tianyi: return "tianyi";
+                case PanKind.PikPak: return "pikpak";
                 default: return "";
             }
         }

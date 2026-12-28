@@ -1,15 +1,4 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Collections.Generic;
@@ -25,11 +14,7 @@ using GeZi.Providers.Shared;
 
 namespace GeZi.Providers.Qr
 {
-    /// <summary>
-    /// 扫码登录轮询阶段。移植自 Python Flet 版的做法：
-    /// 每轮把"当前处于哪一步"上报给界面，用户能看到扫码/确认的实时反馈，
-    /// 而不是干等 300 秒然后突然成功或失败。
-    /// </summary>
+    /// <summary>扫码登录轮询阶段。移植自 Python Flet 版的做法： 每轮把"当前处于哪一步"上报给界面，用户能看到扫码/确认的实时反馈， 而不是干等 300 秒然后突然成功或失败。</summary>
     public enum QrLoginStage
     {
         /// <summary>等待用户扫码（接口返回 50004001 "Query result is empty"）。</summary>
@@ -94,14 +79,7 @@ namespace GeZi.Providers.Qr
             }
         }
 
-        /// <summary>
-        /// 带状态上报的轮询：每轮解析 status/message 并通过 <paramref name="onState"/> 回调，
-        /// 让界面能显示"等待扫码 → 已扫码待确认 → 成功 / 已过期"的实时进度。
-        /// 返回最终结果：GotTicket 表示拿到 ticket；Expired 表示二维码失效（**立即返回**，
-        /// 不再空转到超时）；其余情况表示超时。
-        /// 对未知 status 采取"不吞信息"策略：原样带回 status 与 message，由界面展示，
-        /// 而不是假装还在等待 —— 免得下次接口又加新状态码时用户又看到"卡住"。
-        /// </summary>
+        /// <summary>带状态上报的轮询：每轮解析 status/message 并通过 回调， 让界面能显示"等待扫码 → 已扫码待确认 → 成功 / 已过期"的实时进度。</summary>
         public async Task<QrPollResult> PollForTicketWithStatusAsync(
             string token, int timeoutSeconds = 180,
             IProgress<QrPollResult> onState = null,
@@ -122,12 +100,6 @@ namespace GeZi.Providers.Qr
                 try
                 {
                     // ⚠️ 必须带 client_id —— 2026-10-24 实测三轮 100% 复现：
-                    //   只传 token               → {"status":50004002,"message":"Token Not Found"}
-                    //   token + client_id=532&v=1.2 → {"status":50004001,"message":"Query result is empty"}（正常等待扫码）
-                    // 原因：取码接口会下发 _UP_28A_52_=532 这类客户端标识 Cookie，而本类用
-                    // UseCookies=false，轮询时若不显式带 client_id，服务端就认为这个 token
-                    // 不属于任何客户端 → 直接判「不存在」，界面表现成「二维码刚出来就失效」。
-                    // 曾经把 client_id 删掉过（注释说「官方并不需要」），那是错的，别再删。
                     string url = QuarkConstants.QrLoginGetTicket + "?token="
                         + Uri.EscapeDataString(token) + "&client_id=532&v=1.2";
                     var res = await GetJsonAsync(url).ConfigureAwait(false);
@@ -192,19 +164,7 @@ namespace GeZi.Providers.Qr
             try { onState.Report(r); } catch { /* 进度上报是旁路：UI 回调抛异常不能打断轮询；该状态的这次展示会丢，下一次状态变化仍会再报。 */ }
         }
 
-        /// <summary>
-        /// 用 service_ticket 换取登录 Cookie（<c>__pus</c> / <c>__puus</c>）。
-        /// <para></para>
-        /// <list type="number">
-        /// <item><b>首选：OpenSSL 桥</b>（<see cref="PanAccountBridge"/>，P/Invoke 项目自带的
-        ///       OpenSSL 3.5.7）。登录态只能由 <c>pan.quark.cn/account/info?st=</c> 下发，
-        ///       而该域把 .NET 的 SChannel 全部 RST 掉（按 ClientHello 指纹过滤）。
-        ///       这是唯一能真正拿到 <c>__pus</c> 的正路。**软件里没有 Python 进程**，
-        ///       通道不可用时是 OpenSSL 的两个 DLL 没加载起来（见 <see cref="OpenSslTls"/>）。</item>
-        /// <item><b>回退：纯 .NET</b>。OpenSSL 通道不可用时，退到 uop 域尝试（只能拿到
-        ///       <c>_UP_*</c> 系列，通常无法完成登录），并如实说明原因。</item>
-        /// </list>
-        /// </summary>
+        /// <summary>用 service_ticket 换取登录 Cookie（__pus / __puus）。</summary>
         public async Task<(bool ok, string cookie, string error)> ExchangeTicketAsync(string ticket)
         {
             // ---- 路径 1：OpenSSL 桥（正路） ----
@@ -219,8 +179,6 @@ namespace GeZi.Providers.Qr
             else
             {
                 // 2026-12-06（用户要求）：这里原来写「本机未找到可用的 Python」——
-                // 软件早就没有 Python 了，真实原因是 libssl/libcrypto 没加载起来。
-                // 直接把探测原因带出来，用户才知道是缺 DLL 还是缺 VC++ 运行库。
                 _bridgeFailure = "OpenSSL 通道不可用（缺 libssl-3-x64.dll / libcrypto-3-x64.dll，"
                     + "或缺 VC++ 2015-2022 运行库）：" + OpenSslTls.ProbeError;
             }
@@ -244,9 +202,6 @@ namespace GeZi.Providers.Qr
                     var problems = new List<string>();
                     string stQ = Uri.EscapeDataString(ticket);
 
-                    // 1a) 用 service_ticket 在 uop 域激活登录态。
-                    // `uop.quark.cn` 在 .NET 里可达，且实测同样接受 service_ticket 并下发
-                    // 一整套 `.quark.cn` 域的登录 Cookie（`_UP_*` 系列）。
                     // 把它放第一位，是因为下面 1b 的 pan.quark.cn 在 .NET 栈**必然失败**。
                     try
                     {
@@ -321,14 +276,7 @@ namespace GeZi.Providers.Qr
                     string cookie = JoinCookies(dict);
 
                     // 4) 判定是否拿到了关键登录 Cookie（`__puus`）。
-                    // 这里**只认 `__puus`**，不把 `_UP_*` 系列当成功证据 ——
-                    // 实测：即使 st 完全无效，`uop.quark.cn/cas/login` 也会照常下发
-                    // `_UP_F7E_8D_` / `_UP_A4A_11_` / `_UP_D_` 等 Cookie，且 `_UP_D_` 的值
-                    // 在真假票据下并不稳定（假票据有时也回 `pc`）。**没有可靠的"看起来像成功"
                     // 的信号**，所以不能靠猜 —— 判据必须保守，否则会把失败伪装成成功。
-                    // 真正的"是否登录成功"由调用方的 ApplyLoginAsync → ValidateAsync 判定：
-                    // 它会拿这份 Cookie 去调可达的 `drive-pc.quark.cn` 业务接口，
-                    // 用真实返回码说话（那才是唯一能自证的判据）。
                     if (dict.ContainsKey(QuarkConstants.LoginCookieKey))
                         return (true, cookie, "");
 
@@ -347,7 +295,7 @@ namespace GeZi.Providers.Qr
         // 上一次 OpenSSL 桥的失败原因（通道不可用时也会填）。用于拼装最终错误文案。
         private string _bridgeFailure;
 
-        /// <summary>调用 OpenSSL 桥换 Cookie。返回 null 表示"通道不可用，此路不通"。</summary>
+        /// <summary>调用 OpenSSL 桥换 Cookie。</summary>
         private static Task<PanAccountBridge.ExchangeOutcome?> ExchangeViaBridgeAsync(string ticket)
         {
             // 探测 + 进程调用都是阻塞式的，放到线程池跑，避免卡住 UI。

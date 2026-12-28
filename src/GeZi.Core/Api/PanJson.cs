@@ -1,18 +1,4 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-//
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-//
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Collections.Generic;
@@ -21,23 +7,7 @@ using System.Web.Script.Serialization;
 
 namespace GeZi.Core.Api
 {
-    /// <summary>
-    /// 各网盘 JSON 响应的通用取值工具。
-    /// <para>
-    /// 用框架自带的 <see cref="JavaScriptSerializer"/>（零外部依赖，可离线编译）。
-    /// 网盘接口返回的字段类型经常不一致（同一个 size 有时是数字、有时是字符串），
-    /// 所以这里全部做"宽容取值"：取不到就返回 null/0，绝不抛异常。
-    /// </para>
-    /// <para>
-    /// 注意：这是**新网盘客户端专用**的工具类。夸克的 <c>QuarkClient</c> 保留自己的
-    /// 私有辅助方法不动 —— 那是已经跑通的代码，没必要为了复用去改它。
-    /// </para>
-    /// <para>
-    /// ⚠️ 可见性必须是 <c>public</c>：本项目拆成 GeZi.Core / GeZi.Providers 两个程序集后，
-    /// Providers 里的四家网盘客户端都要用它。原先同程序集时写的是 internal，
-    /// 拆分后会报 CS0122（"不可访问，因为它具有一定的保护级别"）。
-    /// </para>
-    /// </summary>
+    /// <summary>各网盘 JSON 响应的通用取值工具。</summary>
     public static class PanJson
     {
         public static object Deserialize(string json)

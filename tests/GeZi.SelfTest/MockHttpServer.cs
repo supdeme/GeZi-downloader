@@ -1,18 +1,4 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-//
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-//
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Collections.Generic;
@@ -32,18 +18,7 @@ using GeZi.Providers.Qr;
 using GeZi.Services;
 namespace GeZi.SelfTest
 {
-    /// <summary>
-    /// 极简 HTTP/1.1 服务器，用于**契约测试**：验证网盘客户端发出的
-    /// 请求路径、请求头、请求体是否符合协议，以及能否正确解析响应。
-    /// <para>
-    /// <b>为什么不用 HttpListener：</b>它需要 URL ACL（非管理员通常注册不了）。
-    /// 这里直接开 <see cref="TcpListener"/> 手写响应，普通用户权限即可运行，
-    /// 在 CI 里也稳定。
-    /// </para>
-    /// <para>
-    /// 每个请求都会被记录下来（<see cref="Requests"/>），断言就靠它。
-    /// </para>
-    /// </summary>
+    /// <summary>极简 HTTP/1.1 服务器，用于**契约测试**：验证网盘客户端发出的 请求路径、请求头、请求体是否符合协议，以及能否正确解析响应。</summary>
     internal sealed class MockHttpServer : IDisposable
     {
         internal sealed class RecordedRequest

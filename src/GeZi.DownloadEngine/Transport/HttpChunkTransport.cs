@@ -1,9 +1,4 @@
 // GeZi 鸽子下载器
-// Copyright (C) 2026 GeZi contributors
-// SPDX-License-Identifier: AGPL-3.0-or-later
-//
-// 默认取流实现：走 Windows 自带的 SChannel（HttpWebRequest）。
-// 这是绝大多数直链（夸克、阿里、迅雷）的正确选择，行为与原 bezzad 一致。
 
 using System;
 using System.IO;
@@ -14,9 +9,7 @@ using GeZi.Core.Support;
 
 namespace GeZi.DownloadEngine.Transport
 {
-    /// <summary>
-    /// 基于 <see cref="HttpWebRequest"/> 的取流实现（SChannel）。
-    /// </summary>
+    /// <summary>基于 的取流实现（SChannel）。</summary>
     public sealed class HttpChunkTransport : IChunkTransport
     {
         /// <summary>共享单例（无状态）。</summary>
@@ -38,14 +31,8 @@ namespace GeZi.DownloadEngine.Transport
             req.AllowAutoRedirect = true;
             req.AutomaticDecompression = DecompressionMethods.None;
             // 🚨 必须 KeepAlive：一个 128 片 / 16 并发的任务里，每条 worker 要连续领 8 片。
-            // KeepAlive=false 时每片都要重新 TCP + TLS 握手（到迅雷 CDN 约 1 秒），
-            // 实测 83MB 文件 16 线程：KeepAlive=false → 4.95 MB/s，
-            // 自研引擎（HttpClient 连接池复用）→ 9.47 MB/s，差 1.9 倍全在握手。
-            // 连接池上限由 NetworkConfig.Apply() 的 DefaultConnectionLimit 统一管理。
             req.KeepAlive = true;
             // 🚨 连接池上限必须跟随调用方的真实并发数（历史上这里硬编码 64，
-            // 导致 256 线程任务实际只有 64 条 TCP 连接在飞，速度被卡死在 ~3.2 MB/s）。
-            // 只增不减：不会把 NetworkConfig 设好的更大预算降下来。
             int wantLimit = request.ConnectionLimit > 0 ? request.ConnectionLimit : 64;
             if (req.ServicePoint.ConnectionLimit < wantLimit)
             {
@@ -56,11 +43,6 @@ namespace GeZi.DownloadEngine.Transport
             req.ReadWriteTimeout = request.TimeoutMs;
 
             // 🚨 代理策略必须与 API 层、老引擎完全一致：默认强制直连。
-            // HttpWebRequest 在 Proxy 属性未设置时会**继承 Windows「Internet 选项」的系统代理**
-            // （微软官方文档原文）。本机代理软件常把 CDN 请求劫持/限速，还会改变 TLS
-            // ClientHello 指纹触发夸克/UC 的 WAF —— 表现就是"域名能解析但下不动"。
-            // 老引擎（Legacy/SegmentedDownloader.cs）一直显式直连，融合引擎的 transport
-            // 漏了这一步，属于回归。
             NetworkOptions.ApplyTo(req);
 
             if (!string.IsNullOrEmpty(request.UserAgent)) req.UserAgent = request.UserAgent;

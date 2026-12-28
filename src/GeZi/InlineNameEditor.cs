@@ -1,44 +1,19 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 // ---- 面板里的「就地改名」控件（2026-11-15 用户要求） ----
-//
-// 用户原话：
-//   「我要做的重命名你也没做好呀，我又见成命名之后对应文件的名称我不就是能够进行修改了吗。
-//     在名字那里应该会显示鼠标光标的竖杠来表示这个地方可以修改了」
-//   「我希望右键之会有重命名选项点击之后就可以进行编辑了」
-//
-// ⇒ 交互：**就地编辑（inline edit）**，不是弹框。
-//    右键 → 「重命名」→ 名字那一行**原地变成输入框**，光标竖杠在名字里闪，
-//    旧文字已经全选好（直接打字就是覆盖），回车提交 / Esc 取消 / 点到别处也提交。
-//
-//    为什么不弹框：弹框是「换名字」的旧式做法（上一版就是这么做的，被用户指出来了）。
-//    就地编辑是 Windows 资源管理器、Figma、VS Code 的通用做法 ——
-//    用户看到**光标竖杠**的那一刻就已经知道「这里可以改」，不需要额外的对话框打断。
 
 using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 
 namespace GeZi
 {
-    /// <summary>
-    /// 面板行里的「可编辑名称」控件：平时显示一段文字（带省略号），
-    /// 进入编辑态时原地换成输入框（光标竖杠 + 全选），提交后换回文字。
-    /// </summary>
+    /// <summary>面板行里的「可编辑名称」控件：平时显示一段文字（带省略号）， 进入编辑态时原地换成输入框（光标竖杠 + 全选），提交后换回文字。</summary>
     internal sealed class InlineNameEditor : Grid
     {
         /// <summary>当前有几个就地改名正在进行（供 Esc 判定用）。</summary>
@@ -92,10 +67,6 @@ namespace GeZi
                 Style = Application.Current.TryFindResource(styleKey) as Style,
                 VerticalAlignment = VerticalAlignment.Center,
                 // ⚠️ 2026-11-15 用户原话：「我不需要点击名字后可以修改，
-                //    我只要右键选择重命名后才可以修改。」
-                //    ⇒ 名字平时就是**普通文字**：鼠标停在上面是普通箭头，
-                //    点它 = 点整行 = 重新打开这条分享（原来的行为，别改）。
-                //    所以这里**不设** IBeam 光标，也**不**监听点击进编辑。
             };
 
             _box = new TextBox
@@ -115,16 +86,11 @@ namespace GeZi
             Wire();
         }
 
-        /// <summary>
-        /// 造一个可编辑的名称区域。
-        /// </summary>
+        /// <summary>造一个可编辑的名称区域。</summary>
         /// <param name="displayText">平时显示在行里的文字。</param>
         /// <param name="editText">进入编辑态时输入框里的初始内容（一般是「要保存的那个名字」）。</param>
         /// <param name="styleKey">平时文字用的样式键（HistoryNameText）。</param>
-        /// <param name="onCommit">
-        /// 提交回调：传入新名字（已 Trim）。返回 true 表示保存成功；
-        /// 此时控件会**就地**把行里的文字改成新名字（不重建面板，点了哪一行不会被打断）。
-        /// </param>
+        /// <param name="onCommit">提交回调：传入新名字（已 Trim）。</param>
         /// <param name="onCancel">取消回调（Esc）。</param>
         internal static InlineNameEditor Create(
             string displayText,
@@ -136,9 +102,7 @@ namespace GeZi
             return new InlineNameEditor(displayText, editText, styleKey, onCommit, onCancel);
         }
 
-        /// <summary>
-        /// 告诉这个控件：你外面那层「整行可点」的按钮是谁。
-        /// </summary>
+        /// <summary>告诉这个控件：你外面那层「整行可点」的按钮是谁。</summary>
         /// <remarks>
         /// ⚠️ 必须告诉它，否则改名时会出这个 bug：
         ///   外层 Button 在鼠标抬起时抛 Click ⇒ 整行被当成「重新打开这条」⇒ 面板当场关掉。
@@ -160,15 +124,39 @@ namespace GeZi
             _box.Text = _origin;
 
             // ⚠️ 2026-11-15 用户原话：「光标的位置不对啊，默认光标不应该在最右边吗」
-            //    ⇒ 光标竖杠默认落在文字**最末尾**；旧文字全选，直接打字就是覆盖
-            //    （Windows 资源管理器就地重命名的同一个习惯）。
-            //    这里在还没拿到焦点时就把选区钉好：TextBox 失去焦点时选区会被清，
-            //    等拿到焦点再选，容易被右键菜单收尾抢焦点那一拍冲掉。
             _box.CaretIndex = _box.Text.Length;
             _box.Select(0, _box.Text.Length);
 
             _label.Visibility = Visibility.Collapsed;
             _box.Visibility = Visibility.Visible;
+            // 2026-12-25（用户：「重命名这个窗口太突兀了」）：
+            // 输入框淡入 + 从下方 4px 滑上来，不再硬切。
+            if (UiMotion.Enabled)
+            {
+                try
+                {
+                    var shift = _box.RenderTransform as TranslateTransform;
+                    if (shift == null)
+                    {
+                        shift = new TranslateTransform(0, 0);
+                        _box.RenderTransform = shift;
+                    }
+                    _box.Opacity = 0;
+                    shift.Y = 4;
+                    _box.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(140))
+                    {
+                        EasingFunction = UiMotion.EaseOut,
+                    });
+                    shift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(4, 0, TimeSpan.FromMilliseconds(160))
+                    {
+                        EasingFunction = UiMotion.EaseOut,
+                    });
+                }
+                catch
+                {
+                    // 入场动画失败只影响观感，输入框照常可用
+                }
+            }
 
             // 编辑期间把外层那个「整行可点」的按钮的点击摘掉（见 AttachHostButton 的说明）。
             if (_host != null && _hostClick != null && !_hostDetached)
@@ -201,21 +189,8 @@ namespace GeZi
         private void Wire()
         {
             // ⚠️ 2026-11-15 用户原话：「我不需要点击名字后可以修改，
-            //    我只要右键选择重命名后才可以修改。」
-            //    ⇒ 名字平时是**普通文字**，**不监听点击**。
-            //    点它 = 点整行 = 重新打开这条分享（原来的行为，别改）。
-            //    所以这里刻意**没有** _label.PreviewMouseLeftButtonDown 处理器。
 
             // ⚠️ 输入框的点击**完全不接管**，交给 WPF 原生处理。
-            //    原生 TextBox 会自己做两件事：
-            //      ① 把光标放到你点的那一个字前面（点哪光标就在哪）；
-            //      ② 按下时接管鼠标（拖选、选区）。
-            //    之前这里手写了 `GetCharacterIndexFromPoint` 自己算光标位置，
-            //    结果是「不管点哪光标都停在同一个地方」—— 那是自己算错的，
-            //    不是 WPF 的问题。原生处理才是对的。
-            //
-            //    外层那个「整行可点」的 Button 会不会误触发 Click？
-            //    不会：编辑期间它自己的点击处理器已经被摘掉了（见 AttachHostButton）。
 
             _box.KeyDown += (s, e) =>
             {

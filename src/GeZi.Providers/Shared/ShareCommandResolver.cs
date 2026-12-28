@@ -1,18 +1,4 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-//
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-//
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Net;
@@ -26,9 +12,7 @@ using GeZi.Core.Support;
 
 namespace GeZi.Providers.Shared
 {
-    /// <summary>
-    /// 分享口令解析结果。
-    /// </summary>
+    /// <summary>分享口令解析结果。</summary>
     public sealed class ShareCommandResult
     {
         /// <summary>是否解析成功。</summary>
@@ -53,30 +37,7 @@ namespace GeZi.Providers.Shared
         public string Source { get; set; }
     }
 
-    /// <summary>
-    /// 分享口令解析器：把「一句口令」换成一个能直接打开的分享链接。
-    /// <para>
-    /// <b>为什么要做：</b>网盘 App 里分享出来的是一段中文口令（不是 URL），
-    /// 用户粘进来以后如果不处理，就只会被当成一段普通文字，界面上什么也不会发生
-    /// （以前就是这个毛病：只有夸克口令被认出来，还弹个框说「这是夸克口令，无法解析」，
-    /// 于是用户看到的是「程序把我输入的话当空气了」）。
-    /// </para>
-    /// <para>
-    /// <b>两条解析路线：</b>
-    /// ① 迅雷官方「口令跳转」接口（零密钥、官方提供）：
-    ///    <c>api-shoulei-ssl.xunlei.com/xlppc.searcher.api/jump</c>，
-    ///    参照 refs/wenxi <c>lib/domain/xunlei_kouling.dart</c>；
-    /// ② 夸克 / UC 走第三方「星海」解析服务（refs/YunX <c>StarSeaApi.kt</c>）。
-    /// </para>
-    /// <para>
-    /// <b>隐私：</b>口令原文会发到第三方（对方服务端会写访问日志），
-    /// 所以这里 <b>绝不把口令原文写进日志</b>，只记录「长度 + HTTP 码 + 原因」。
-    /// 用户在设置里不登录任何东西也不需要 —— 这条路只用公共接口。
-    /// </para>
-    /// <para>
-    /// <b>阿里不做口令：</b>阿里早已下线口令功能，官方没有口令↔链接的换算入口。
-    /// </para>
-    /// </summary>
+    /// <summary>分享口令解析器：把「一句口令」换成一个能直接打开的分享链接。</summary>
     public static class ShareCommandResolver
     {
         /// <summary>口令最长多少字（超过就不当口令处理）。</summary>
@@ -107,36 +68,17 @@ namespace GeZi.Providers.Shared
         private static readonly Regex XunleiPasscodeInLocation =
             new Regex(@"[?&]pwd=([A-Za-z0-9]+)", RegexOptions.Compiled);
 
-        /// <summary>
-        /// 分享相关的关键词 —— 出现这些字样，说明用户粘的极可能是「口令文案」
-        /// （例如「【标题】口令：xxxx 提取码：yyyy」这种带说明的整段分享文案）。
-        /// </summary>
+        /// <summary>分享相关的关键词 —— 出现这些字样，说明用户粘的极可能是「口令文案」 （例如「【标题】口令：xxxx 提取码：yyyy」这种带说明的整段分享文案）。</summary>
         private static readonly Regex CommandKeywords = new Regex(
             @"提取码|提取碼|访问码|訪問碼|分享码|口令|密码|密碼|链接|連結|" +
             @"pan\.|quark|uc\.cn|aliyundrive|alipan|xunlei|夸克|阿里|阿里云|迅雷|UC",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-        /// <summary>
-        /// 夸克口令的固定形态：<c>/~469d3M9zTu~:/</c>（与 ShareUrlParser 的正则一致）。
-        /// 它不是 URL，但确实是口令 —— 得走口令解析，不能当普通文字。
-        /// </summary>
+        /// <summary>夸克口令的固定形态：/~469d3M9zTu~:/（与 ShareUrlParser 的正则一致）。</summary>
         private static readonly Regex QuarkKoulingShape =
-            new Regex(@"^/~([A-Za-z0-9]{4,32})~:?/?$", RegexOptions.Compiled);
+            new Regex(@"^/?~([A-Za-z0-9_-]{4,128})~:?/?$", RegexOptions.Compiled);
 
-        /// <summary>
-        /// 判断一段文本「像不像口令」。
-        /// <para>
-        /// 判定口径分三档（比"有中文就是口令"严得多，否则用户随便打句「今天天气不错」
-        /// 也会被发到第三方服务商，白跑一次请求还会被限流）：
-        /// ① 紧凑中文口令（去掉装饰符后全是中文/数字/字母、长度 ≤64、至少一个汉字）；
-        /// ② 含分享相关关键词（提取码 / 口令 / 链接 / pan. / 夸克 / 迅雷…）；
-        /// ③ 长度 6~40 的纯字母数字紧凑串（网盘 App 发的那种短码）。
-        /// </para>
-        /// <para>
-        /// 另外：含 http:// 或 https:// 的一律**不算口令** —— 那已经是链接了，
-        /// 该走正常解析而不是口令解析。
-        /// </para>
-        /// </summary>
+        /// <summary>判断一段文本「像不像口令」。</summary>
         public static bool LooksLikeCommand(string text)
         {
             if (string.IsNullOrWhiteSpace(text))
@@ -179,14 +121,7 @@ namespace GeZi.Providers.Shared
             return false;
         }
 
-        /// <summary>
-        /// 判断一段文本「像不像中文口令」（全是中文/数字/字母的紧凑串）。
-        /// <para>
-        /// 口径对齐 refs/wenxi <c>looksLike</c>：去掉两端装饰符后长度 1~64，
-        /// 每个字符必须落在中文 / 数字 / ASCII 字母内，且至少有一个中日韩字符。
-        /// 这种串是迅雷口令的典型形态，优先走迅雷官方接口（零第三方依赖）。
-        /// </para>
-        /// </summary>
+        /// <summary>判断一段文本「像不像中文口令」（全是中文/数字/字母的紧凑串）。</summary>
         public static bool LooksLikeChineseCommand(string text)
         {
             if (string.IsNullOrWhiteSpace(text))
@@ -223,13 +158,7 @@ namespace GeZi.Providers.Shared
             return t.Trim();
         }
 
-        /// <summary>
-        /// 解析一段口令。
-        /// <para>
-        /// 顺序：中文口令先试迅雷官方接口（零第三方、结果更准），
-        /// 再试星海服务（夸克 / UC）。两条都失败时返回失败原因，绝不静默。
-        /// </para>
-        /// </summary>
+        /// <summary>解析一段口令。 顺序：中文口令先试迅雷官方接口（零第三方、结果更准）， 再试星海服务（夸克 / UC）。</summary>
         public static async Task<ShareCommandResult> ResolveAsync(string text, CancellationToken cancel = default)
         {
             var raw = (text ?? "").Trim();
@@ -381,6 +310,9 @@ namespace GeZi.Providers.Shared
                         req.Content = new StringContent(payload, Encoding.UTF8, "application/json");
                         req.Headers.TryAddWithoutValidation("X-API-Key", StarSeaApiKey);
                         req.Headers.TryAddWithoutValidation("Accept", "application/json");
+                        // 2026-12-27：星海前面有 Cloudflare，空 UA 会被 1010 拦（实测 Python 默认 UA 403，浏览器 UA 200）。
+                        req.Headers.TryAddWithoutValidation("User-Agent",
+                            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
                         using (var resp = await http.SendAsync(req, HttpCompletionOption.ResponseContentRead, cancel)
                                    .ConfigureAwait(false))
                         {

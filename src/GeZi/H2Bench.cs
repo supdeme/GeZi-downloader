@@ -1,18 +1,4 @@
 // GeZi 鸽子下载器
-// Copyright (C) 2026 GeZi contributors
-// SPDX-License-Identifier: AGPL-3.0-or-later
-//
-// 隐藏诊断模式：--h2bench <pwd_id> [提取码] [秒数]
-//
-// 用途只有一个：在**真实登录态**下对比「512 条 h1 连接」与「h2 多路复用」的吞吐，
-// 为 HTTP/2 改造（阶段 0 的判据）提供数据。
-//
-// 三条硬规矩：
-//   ① 直链与 Cookie 只在内存里流转 —— 不落盘、不打印、不进日志。
-//      报告文件里只有字节数、连接数、错误数、协议版本。
-//   ② 走的都是产品代码同一条路：h1 用 HttpChunkTransport（真实传输），
-//      h2 用 WinHttpHandler + 128 流（阶段 1 要落地的那个形态）。
-//   ③ 结果追加写 %TEMP%\gezi-h2bench.txt，进程异常退出也能看到已经跑完的阶段。
 
 using System;
 using System.Collections.Generic;
@@ -33,14 +19,12 @@ using GeZi.Providers.Quark;
 
 namespace GeZi
 {
-    /// <summary>
-    /// h1 / h2 吞吐对比诊断。只在命令行带 <c>--h2bench</c> 时启动，正常使用不会进入。
-    /// </summary>
+    /// <summary>h1 / h2 吞吐对比诊断。</summary>
     internal static class H2Bench
     {
         private const string Switch = "--h2bench";
 
-        /// <summary>每次 Range 请求的长度。4MB ≈ 512 路并发时单片大小，量级与真实下载一致。</summary>
+        /// <summary>每次 Range 请求的长度。</summary>
         private const int SliceBytes = 4 * 1024 * 1024;
 
         private static string _reportPath;
@@ -54,9 +38,6 @@ namespace GeZi
             if (!string.Equals(args[0], Switch, StringComparison.OrdinalIgnoreCase))
                 return false;
             // 🚨 2026-11-22：这行原来在「判断是否是基准开关」**之前**就打，于是
-            //   普通用户每启动一次就往日志里多一行 "[h2bench] try args="
-            //   （实测 68 行，全是噪音且带英文，看着像内部报错）。
-            //   现在只有真的带 --h2bench 跑基准时才记。
             try
             {
                 FileLog.Write(GeZi.Core.Support.LogLevel.Detail, "[h2bench] args=" + string.Join("|", args));
@@ -231,8 +212,6 @@ namespace GeZi
             }
 
             // 🚨 必须用会话构建出来的完整 Cookie，不能用账号文件里的原始串：
-            // QuarkSession 在处理过程中会补 __puus 等字段，CDN 校验时缺了就回 412。
-            // （这正是「程序里能下、裸取链下不了」的差别。）
             cookie = cli.CookieStr;
             Append("cookieLen=" + (cookie == null ? 0 : cookie.Length));
 

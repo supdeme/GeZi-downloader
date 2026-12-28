@@ -1,18 +1,4 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-//
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-//
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Collections.Generic;
@@ -30,11 +16,7 @@ using GeZi.Providers.Qr;
 using GeZi.Services;
 namespace GeZi
 {
-    /// <summary>
-    /// 「定位到文件」——对齐 Python Flet 的 <c>_open_dir_front(path, select=...)</c>：
-    /// 先尝试选中文件，再**用窗口是否出现**判断成功（不看 API 返回码），
-    /// 最后退到"打开所在目录"。
-    /// </summary>
+    /// <summary>「定位到文件」——对齐 Python Flet 的 _open_dir_front(path, select=...)： 先尝试选中文件，再**用窗口是否出现**判断成功（不看 API 返回码）， 最后退到"打开所在目…</summary>
     internal static class ShellReveal
     {
         private const int CoInitApartmentThreaded = 0x2;
@@ -61,16 +43,7 @@ namespace GeZi
             return Reveal(path, out ignored);
         }
 
-        /// <summary>
-        /// 定位并在资源管理器中选中文件。
-        /// <paramref name="failReason"/> 失败时给出<b>人话原因</b>，成功时为 null。
-        /// <para></para>
-        /// <para>
-        /// 为什么要区分原因：早先一律报「找不到该文件或所在目录」，但实测最常见的失败
-        /// 其实是<b>权限不足</b>（日志里 <c>hr=-2147024891</c> = 0x80070005、<c>open=5</c>），
-        /// 文件明明就在那里。报错文案指错方向，用户会以为文件丢了。
-        /// </para>
-        /// </summary>
+        /// <summary>定位并在资源管理器中选中文件。</summary>
         public static bool Reveal(string path, out string failReason)
         {
             failReason = null;

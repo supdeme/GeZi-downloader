@@ -1,18 +1,4 @@
 // GeZi - 鸽子下载器
-// Copyright (C) 2026 Yi Yuan
-//
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-//
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 using System;
 using System.IO;
@@ -23,19 +9,7 @@ using GeZi.DownloadEngine.Transport;
 
 namespace GeZi.DownloadEngine.Validation;
 
-/// <summary>
-/// 基于 HTTP 条件请求（If-Range）与内容哈希的校验器。
-///
-/// 三条防线：
-/// 1. <b>If-Range</b>：探测阶段记下强 ETag（或 Last-Modified），每个分片请求都带上；
-///    资源一旦变化，服务端会返回 200 而不是 206，我们据此判定资源变更并作废本次下载。
-/// 2. <b>Content-Range 起点校验</b>：206 响应的 <c>Content-Range</c> 起点必须等于请求起点，
-///    否则写进去会错位（历史上这是静默损坏的主要来源之一）。
-/// 3. <b>哈希比对</b>：完成后按 SHA-256 → SHA-1 → MD5 优先级比对，接口没给哈希则标「未校验」。
-///
-/// 注意：弱 ETag（<c>W/"..."</c>）一律不认。部分 CDN 对弱 ETag 的 If-Range 会直接回 200，
-/// 反而把「正常续传」误判成「资源变更」。
-/// </summary>
+/// <summary>基于 HTTP 条件请求（If-Range）与内容哈希的校验器。</summary>
 public sealed class IfRangeValidator : IContentValidator
 {
     /// <summary>无状态单例。</summary>
@@ -133,10 +107,6 @@ public sealed class IfRangeValidator : IContentValidator
     private static VerifyOutcome VerifyCore(string path, HashExpectation expect, CancellationToken cancel)
     {
         // 🚨🚨 2026-12：判定全部收敛到 <see cref="VerifyDecision.Decide"/>。
-        //
-        // 这里只负责<b>采集事实</b>（文件在不在、多长、各算法的摘要算没算出来、相不相等），
-        // 不负责下结论。原来「什么算通过」是 if-else 内联在这儿的，
-        // 于是「算不出摘要」被写成「不一致」、长度根本不看 —— 见 VerifyDecision 的注释。
         var facts = new VerifyFacts
         {
             FileExists = true,
@@ -152,18 +122,6 @@ public sealed class IfRangeValidator : IContentValidator
         }
 
         // 🚨🚨 2026-11-14 改：**多算法全试，不再「取第一个非空的就算」**。
-        //
-        // 原来的写法是互斥 if-else：给了 Sha256 就只算 SHA-256，不符直接判 Warn，
-        // 后面明明还有 Sha1 / Md5 两个字段却从不尝试。
-        //
-        // 后果（用户实测反复撞上）：夸克同时返回 md5 / sha1 / sha256 三个字段
-        // （见 QuarkClient.cs 里的 file_md5 / file_sha1 / file_sha256），
-        // 而它的 md5 **经常和真实内容不符**（2026-10-24 全量比对坐实：本地与服务器逐字节一致，
-        // 但都不等于接口给的 md5）。于是只用 md5 判断就永远「不一致」。
-        //
-        // 现在：按可信度从高到低逐个试，**任一匹配就算通过**。
-        // 代价控制：只有前一个不符才会算下一个；SHA-256 本身不可能错，
-        // 所以「接口给了 sha256」的正常情况仍然只算一遍。
         if (!string.IsNullOrEmpty(expect.Sha256)) facts.Probes.Add(new HashProbe { Algorithm = "SHA-256", Expected = expect.Sha256 });
         if (!string.IsNullOrEmpty(expect.Sha1)) facts.Probes.Add(new HashProbe { Algorithm = "SHA-1", Expected = expect.Sha1 });
         if (!string.IsNullOrEmpty(expect.Md5)) facts.Probes.Add(new HashProbe { Algorithm = "MD5", Expected = expect.Md5 });
@@ -187,9 +145,7 @@ public sealed class IfRangeValidator : IContentValidator
             }
             catch (Exception ex)
             {
-                // 单个算法算不出来（比如文件被独占）不值得判死，记下来试下一个。
                 // 注意这里**只记原因，不写 Actual** —— VerifyDecision 据此把
-                // 「一次比较都没发生过」判成「未校验」，而不是「不一致」。
                 probe.Actual = null;
                 probe.Error = ex.Message;
                 continue;
@@ -225,22 +181,7 @@ public sealed class IfRangeValidator : IContentValidator
         }
     }
 
-    /// <summary>
-    /// 创建哈希实例。
-    /// <para>
-    /// 🚨 2026-11-14：**必须用 CryptoServiceProvider 系列，不能用 <c>SHA256.Create()</c>**。
-    /// </para>
-    /// <para>
-    /// <c>SHA256.Create()</c> 在 .NET Framework 上返回的是 <c>SHA256Managed</c> —— 纯托管实现，
-    /// 单核只有约 100~200 MB/s。22GB 大文件收尾校验要白跑 110~220 秒，用户看起来像「卡在 99%」。
-    /// </para>
-    /// <para>
-    /// <c>SHA256CryptoServiceProvider</c> 走系统 CNG/CAPI，支持 CPU 的 SHA-NI 指令集，
-    /// 实测比托管实现快 3~5 倍。它要求「FIPS 兼容」，而我们这里只做本地文件摘要，
-    /// 不涉及密钥派生，完全满足。算法结果与托管实现**逐位一致**（都是标准 SHA-256），
-    /// 所以不会改变任何校验判定。
-    /// </para>
-    /// </summary>
+    /// <summary>创建哈希实例。 🚨 2026-11-14：**必须用 CryptoServiceProvider 系列，不能用 SHA256.Create()**。</summary>
     private static HashAlgorithm CreateHash(string algorithm)
     {
         switch (algorithm)

@@ -5,9 +5,9 @@
 
 ## 0. 三十秒认清项目
 
-- **鸽子下载（GeZi）**：Windows 桌面端四网盘下载器（夸克 / UC / 阿里云盘 / 迅雷云盘），分享链接解析、免转存直链、多连接分片下载、边下边播、深色模式、托盘与小窗。
+- **鸽子下载（GeZi）**：Windows 桌面端八网盘下载器（夸克 / UC / 阿里云盘 / 迅雷云盘 / 移动云盘 139 / 城通网盘 / 天翼云盘 / PikPak），分享链接解析、免转存直链、多连接分片下载、边下边播、深色模式、托盘与小窗。
 - 技术栈：**WPF + .NET Framework 4.8（net48）+ C#，x64**。不是 .NET 6/8，**禁用 .NET 6+ API**（`Random.Shared`、`File.Move(overwrite)`、`RandomAccess`、`record`、`Channel`、`IAsyncEnumerable`）。
-- 唯一 NuGet 依赖：`Microsoft.Web.WebView2 1.0.3351.48`（多网盘内嵌登录）。ZXing 与 OpenSSL 是仓库内固化 DLL，离线可构建。
+- 唯一 NuGet 依赖：`Microsoft.Web.WebView2 1.0.3351.48`（多网盘内嵌登录）。ZXing、BoringSSL（`lib/OpenSSL/ssl.dll` + `crypto.dll`，静态 CRT）、LiteDB（账号仓库）是仓库内固化 DLL，离线可构建。
 - 规模：约 78,000 行。`src/GeZi`（WPF 界面）43k、`src/GeZi.DownloadEngine` 15k、`src/GeZi.Providers` 12k、`src/GeZi.Core` 5.8k、`src/GeZi.Application` 1.3k、`tests/GeZi.SelfTest` 4.2k。
 - 分层（单向引用，`DownloadEngine` 与 `Providers` **零引用**）：
   `Core ← DownloadEngine ← Providers ← Application ← GeZi`。
@@ -31,14 +31,16 @@
 6. 源码 / 提交说明 / 发布说明 / Release body **一律不出现「AI」字眼**。
 7. **思考过程也用中文** —— 不只是汇报，内部推理、计划、草稿一律中文（用户会看思考过程）。
 8. 分析问题必须**出表格**（编号 / 现象 / 位置 / 根因 / 影响 / 严重度 / 建议改法），不能用大段段落代替。
-9. 🚨 **四网盘等价原则（死记忆，2026-12-04 用户再次强调）**：本项目有四家网盘
-   —— **夸克 / UC / 阿里 / 迅雷**。用户原话：「不要只看夸克，要把所有的网盘都看一遍」。
-   - **任何**与网盘相关的改动、修复、审计，必须**逐家核对四遍**，不允许「夸克改了就算完」。
-   - 四家的**能力必须对齐**：节流、5xx/429 退避、401 刷新一次、网络异常重试、
+9. 🚨 **八网盘等价原则（死记忆，2026-12-04 用户再次强调；2026-12-25 更新为八家）**：本项目现在有八家网盘
+   —— **夸克 / UC / 阿里云盘 / 迅雷云盘 / 移动云盘（139）/ 城通网盘（ctfile）/ 天翼云盘（tianyi）/ PikPak**。
+   用户原话：「不要只看夸克，要把所有的网盘都看一遍」；2026-12-25 用户再次指出「为什么一直觉得只有四个网盘」——
+   `PanKind` 枚举已是 8 个值，任何「四网盘」表述都是过时记忆，必须按八家核对。
+   - **任何**与网盘相关的改动、修复、审计，必须**逐家核对八遍**，不允许「夸克改了就算完」。
+   - 八家的**能力必须对齐**：节流、5xx/429 退避、401 刷新一次、网络异常重试、
      取链失败隔离、链接有效期判据、转存副本清理、完成校验 —— 缺一家就是 bug。
    - 用户实际反馈过的错误多数来自**迅雷与阿里**（不是夸克）。排查顺序里它们不能排在后面。
-   - 汇报时必须给出四家矩阵（行=能力，列=四家），并标出哪一家是「代码里确实没有」
-     还是「有但没验证」。只在夸克上验证过的东西，一律写「未验证（其余三家）」。
+   - 汇报时必须给出八家矩阵（行=能力，列=八家），并标出哪一家是「代码里确实没有」
+     还是「有但没验证」。只在夸克上验证过的东西，一律写「未验证（其余七家）」。
 
 ## 3. 构建 / 验证 / 部署（真命令）
 
@@ -77,8 +79,8 @@ python tools/package_release.py --from-build --out artifacts
 
 ## 5. 现在最该知道的三件事
 
-1. **CI 是红的**：`tests/GeZi.SelfTest/Program.cs` 的 `disk.c_detected` 断言本机 `C:` 能识别 SSD/HDD，GitHub runner 返回 `Unknown`；"0 警告 0 错误 + 自测全过"的门禁因此失效。
-2. **构建不可复现**：没有 `global.json`、没有 lock file；CI 钉 SDK `8.0.x`，本机是 `10.0.401`。
-3. **部署逻辑一半在仓库外**：`deploy.py` / `package.py` 在 `C:\Users\dove\GeZiTest\`，不在版本控制里，换台机器就没人会部署了。
+1. **CI 门禁已修（2026-11-19，2026-12-20 复核）**：`disk.c_detected` 改成"探测不到就 SKIP"；main 分支最近两次运行（2026-12-06）都是 success。以后别把它改回硬断言。
+2. **构建已可复现（2026-12-20）**：`global.json` pin `8.0.100` + `rollForward: latestMajor`（本机 `10.0.404`、CI `8.0.x` 都能用）；`Directory.Build.props` 开了 `RestorePackagesWithLockFile`，6 个项目各有一份 `packages.lock.json`。CI 想更严就加 `-p:RestoreLockedMode=true`。
+3. **部署脚本已入库（2026-12-20）**：`tools/deploy.py --dst <目标目录>`（白名单复制 + 拉黑用户 config/state + Cookie 自检 + 清理过期 OpenSSL DLL）；`tools/package_release.py` 本来就在仓库里。
 
 细节见 `docs/handoff/STATE.md` 与 `ROUNDS.md`。

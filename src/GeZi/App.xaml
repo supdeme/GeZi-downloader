@@ -58,6 +58,7 @@
 
             <!-- 文件类型 → 图标/颜色（文件列表按扩展名区分图片/视频/音频/PDF/压缩包/文档/表格/演示/代码/文本/可执行） -->
             <local:FileTypeIconConverter x:Key="FileTypeIcon" />
+            <local:PanGroupIconConverter x:Key="PanGroupIcon" />
         </ResourceDictionary>
     </Application.Resources>
 </Application>

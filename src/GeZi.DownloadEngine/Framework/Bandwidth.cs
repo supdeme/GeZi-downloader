@@ -14,14 +14,8 @@ public class Bandwidth
     public double AverageSpeed { get; private set; }
     public long BandwidthLimit { get; set; }
 
-    /// <summary>
-    /// 🚨 2026-11-07：界面用的**平滑速度**（最近 5 秒滑动窗口平均）。
-    /// 原 <see cref="Speed"/> 是单秒瞬时值 —— CDN 抖动时会在 0 B/s 与 10 MB/s 之间跳，
-    /// 用户感知「一会儿快一会儿慢」。参照 refs/gopeed model.go 的 calcSpeed（5 秒窗口）。
-    /// ⚠️ 原 Speed / AverageSpeed 语义一字不改（限速判断与内部逻辑仍用原值），
-    ///    只是新增一个供界面展示的平滑值，默认等价、零行为风险。
-    /// </summary>
-    private readonly double[] _speedWindow = new double[5];
+    /// <summary>界面用的**平滑速度**（最近 2 秒滑动窗口平均；2026-12-26 从 5 秒缩短，5 秒滞后太明显）。</summary>
+    private readonly double[] _speedWindow = new double[2];
     private int _speedWindowCount;
     private int _speedWindowIndex;
     public double SmoothedSpeed { get; private set; }
@@ -46,8 +40,6 @@ public class Bandwidth
     public void CalculateSpeed(long receivedBytesCount)
     {
         // 无符号差值：Environment.TickCount 是 int，约 24.9 天回绕成负数。
-        // 直接相减在跨越回绕点时会得到负的 elapsedTime → 速度算成负数或天文数字，
-        // 限速判断和界面速度会同时错乱（跑一周以上的长时间下载必踩）。
         int elapsedTime = unchecked((int)((uint)Environment.TickCount - (uint)_lastSecondCheckpoint)) + 1;
         receivedBytesCount = Interlocked.Add(ref _lastTransferredBytesCount, receivedBytesCount);
         double momentSpeed = receivedBytesCount * OneSecond / elapsedTime; // B/s
@@ -57,8 +49,7 @@ public class Bandwidth
             Speed = momentSpeed;
             AverageSpeed = ((AverageSpeed * _count) + Speed) / (_count + 1);
             _count++;
-            // 🚨 2026-11-07：每个 1 秒检查点喂一次滑动窗口（5 秒平均），
-            //    界面改读 SmoothedSpeed，避免瞬时值剧烈跳动。
+            // 每个 1 秒检查点喂一次滑动窗口（2 秒平均），界面读 SmoothedSpeed。
             PushSpeedSample(momentSpeed);
             SecondCheckpoint();
         }

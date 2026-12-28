@@ -43,7 +43,7 @@ for _stream in (sys.stdout, sys.stderr):
 
 # ---------------------------------------------------------------------------
 # 白名单：发布包里**只允许**出现这些文件。
-# 新增原生依赖时，这里必须同步（libssl/libcrypto 是 TLS 桥接用的，见 GeZi.Core.csproj）。
+# 新增原生依赖时，这里必须同步（ssl/crypto 是 BoringSSL TLS 桥接，见 GeZi.Core.csproj）。
 # ---------------------------------------------------------------------------
 REQUIRED_BINARIES = [
     "GeZi-download.exe",
@@ -78,14 +78,14 @@ H2_DEPENDENCIES = [
     "System.Memory.dll",
     "System.Numerics.Vectors.dll",
     "System.Runtime.CompilerServices.Unsafe.dll",
+    # 账号仓库（账号元数据 + 密钥引用）。二进制固化在 lib/net48，依赖只有 System.Buffers（已在上面）。
+    "LiteDB.dll",
 ]
 
 OPTIONAL_BINARIES = [
-    # 原生依赖（扫码登录 TLS 桥接 + VC 运行库）
-    "libssl-3-x64.dll",
-    "libcrypto-3-x64.dll",
-    "vcruntime140.dll",
-    "vcruntime140_1.dll",
+    # 原生依赖（TLS 桥接 BoringSSL，静态 CRT，无 VC 运行库依赖）
+    "ssl.dll",
+    "crypto.dll",
     # 二维码解码（Apache-2.0，见 THIRD-PARTY-NOTICES.md）
     "zxing.dll",
     # 多网盘内嵌登录（Microsoft.Web.WebView2，MIT）。
@@ -119,7 +119,7 @@ DOC_FILES = [
     "LICENSE",
     "THIRD-PARTY-NOTICES.md",
     "README.md",
-    "RELEASE-2.4.5.md",
+    "RELEASE-2.5.0.md",
 ]
 
 # ---------------------------------------------------------------------------
@@ -523,7 +523,7 @@ def main() -> int:
     zip_path = os.path.join(out_dir, package_name + ".zip")
     tmp_zip = zip_path + ".tmp"
     prefix = TOP_LEVEL_DIR + "/"
-    with zipfile.ZipFile(tmp_zip, "w", zipfile.ZIP_DEFLATED) as z:
+    with zipfile.ZipFile(tmp_zip, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         # 先写一条显式的目录条目，让包内结构与用户验收过的那份完全一致
         z.writestr(prefix, b"")
         for name in ordered:

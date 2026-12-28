@@ -1,18 +1,4 @@
 // GeZi —— 多网盘下载器 (WPF/net48)
-// Copyright (C) 2026  GeZi Contributors
-//
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-//
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Collections.Generic;
@@ -25,26 +11,10 @@ using GeZi.Providers.Quark;
 
 namespace GeZi.Providers.Shared
 {
-    /// <summary>
-    /// 取链网关：**唯一一处**「按路由决定调哪个客户端/哪个方法」。
-    ///
-    /// <para>
-    /// 2026-12-05 取链收敛 S3。改之前这段 switch 在 UI 里，四个分支各自直接摸
-    /// <c>TransitClient</c> / <c>ShareClient</c> / <c>_panProvider</c> / <c>OwnLinksAsync</c>；
-    /// 换链与续传路径又各自写了一遍「该找谁」——同一件事有四份拷贝，判据分叉过一次
-    /// （UC 被判成「其他网盘」→ CDN 403）。
-    /// </para>
-    ///
-    /// <para>
-    /// 🚨 边界：网关**不读任何 MainWindow 字段、无副作用**。客户端由调用方选好传进来，
-    /// 网关只做「投影（fid/token）+ 调接口 + 把 null 折成空列表」。写设置（
-    /// <c>PersistProviderToken</c>）、挑客户端、决定失败文案，全部留在调用方 ——
-    /// 这样网关可以被任意宿主复用，也不会和 UI 抢「谁负责错误提示」。
-    /// </para>
-    /// </summary>
+    /// <summary>取链网关：**唯一一处**「按路由决定调哪个客户端/哪个方法」。</summary>
     public static class LinkFetchGateway
     {
-        /// <summary>按路由取一批（只做分派，不做重试/缓存 —— 那两件事在 <see cref="LinkFetchPipeline"/>）。</summary>
+        /// <summary>按路由取一批（只做分派，不做重试/缓存 —— 那两件事在 ）。</summary>
         public static Task<List<DownloadLink>> FetchAsync(
             LinkFetchRoute route, LinkFetchContext ctx, CancellationToken ct = default(CancellationToken))
         {
@@ -151,15 +121,12 @@ namespace GeZi.Providers.Shared
             var entries = new List<QuarkFileEntry>(batch == null ? 0 : batch.Count);
             if (batch == null) return entries;
             foreach (var t in batch)
-                entries.Add(new QuarkFileEntry { Fid = t.Fid, Name = t.Name, Token = t.Token ?? "" });
+                entries.Add(new QuarkFileEntry { Fid = t.Fid, Name = t.Name, Size = t.Size, Token = t.Token ?? "" });
             return entries;
         }
     }
 
-    /// <summary>
-    /// 一次取链要用的上下文：**只有数据，没有行为**。
-    /// 客户端由调用方选好放进来（网关不负责「怎么拿到客户端」，那需要读 UI 状态）。
-    /// </summary>
+    /// <summary>一次取链要用的上下文：**只有数据，没有行为**。</summary>
     public sealed class LinkFetchContext
     {
         public IList<LinkTarget> Batch { get; set; }

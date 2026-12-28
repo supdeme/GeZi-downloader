@@ -5,7 +5,10 @@ GeZi.config.xml
 GeZi.state.json
 GeZi.config.xml.*
 GeZi.state.json.*
-accounts/
+# 只忽略仓库根目录的运行时账号档案（exe 同级）。
+# ⚠️ 不能写成 `accounts/`：那会连 src/**/Accounts 的**源码目录**一起忽略，
+#    导致账号仓库代码根本不入库（编写时实测踩到）。
+/accounts/
 Downloads/
 cookie*.txt
 *.qmeta

@@ -1,44 +1,11 @@
 // GeZi —— 多网盘下载器 (WPF/net48)
-// Copyright (C) 2026  GeZi Contributors
-//
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-//
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 using System;
 using System.Threading;
 
 namespace GeZi.Core.Support
 {
-    /// <summary>
-    /// 连接计数器（2026-11-21 新增，**只读诊断**，不参与任何调度决策）。
-    ///
-    /// <para>
-    /// 用户报「开高线程时全家网络都卡」时，诊断包原来只有「工作集 / 托管内存」，
-    /// 看不出到底是<b>连接开得太多</b>、还是<b>连接在疯狂重建</b>。
-    /// 这两件事对网络的影响完全不同：
-    /// </para>
-    /// <list type="bullet">
-    /// <item><b>活跃连接数</b>高 = 同时在飞的 TCP 连接多，路由器的 NAT 表 / 带宽被占满 ——
-    /// 这是「全家卡」的直接原因。</item>
-    /// <item><b>每秒新建连接数</b>高 = 连接在反复重建（握手风暴），
-    /// 即使活跃数不高也会把路由器打爆 —— 这是「慢但还活着」和「越换越慢」的分界。</item>
-    /// </list>
-    ///
-    /// <para>
-    /// ⚠️ 这里刻意不做任何限流或告警：计数只用于诊断包，行为完全不变。
-    /// 所有计数都用 <see cref="Interlocked"/>，读写都是无锁的，开销可忽略。
-    /// </para>
-    /// </summary>
+    /// <summary>连接计数器（2026-11-21 新增，**只读诊断**，不参与任何调度决策）。</summary>
     public static class ConnectionCounter
     {
         private static int _active;
@@ -94,9 +61,7 @@ namespace GeZi.Core.Support
             }
         }
 
-        /// <summary>
-        /// 取最近一个窗口的「每秒新建连接数」。窗口满 1 秒就重置，避免除零。
-        /// </summary>
+        /// <summary>取最近一个窗口的「每秒新建连接数」。</summary>
         public static double ConnectionsPerSecond()
         {
             long start = Interlocked.Read(ref _windowStartTicks);

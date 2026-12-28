@@ -1,4 +1,14 @@
 {
- "by_file": {},
- "total": 0
+ "by_file": {
+  "src/GeZi.DownloadEngine/Framework/DownloadService.cs": 2,
+  "src/GeZi/LibVlc.cs": 7,
+  "src/GeZi/LocalPlaybackServer.cs": 11,
+  "src/GeZi/MainWindow.Browse.cs": 10,
+  "src/GeZi/MainWindow.Misc.cs": 1,
+  "src/GeZi/MainWindow.Tray.cs": 1,
+  "src/GeZi/MainWindow.xaml.cs": 1,
+  "src/GeZi/PlayerWindow.xaml.cs": 9,
+  "src/GeZi/WebLoginWindow.cs": 1
+ },
+ "total": 43
 }

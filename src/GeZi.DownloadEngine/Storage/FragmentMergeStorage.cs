@@ -1,15 +1,4 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Collections.Generic;
@@ -20,9 +9,7 @@ using GeZi.DownloadEngine.Framework;
 
 namespace GeZi.DownloadEngine.Storage;
 
-/// <summary>
-/// 顺序写的第二种落盘实现：**分片独立落盘 + 流式按序合并**。
-/// </summary>
+/// <summary>顺序写的第二种落盘实现：**分片独立落盘 + 流式按序合并**。</summary>
 /// <remarks>
 /// <para>
 /// 为什么要有它（2026-11-22 用户实测后的结论）：
@@ -77,10 +64,7 @@ public sealed class FragmentMergeStorage : IChunkStorage
     {
         public FileStream Stream;
 
-        /// <summary>
-        /// 已写入区间（按起点升序、互不相接）。用区间而不是字节计数：
-        /// 重试重写同一段不会算重，删除任务时也不会因为重复计数以为「写完了」。
-        /// </summary>
+        /// <summary>已写入区间（按起点升序、互不相接）。</summary>
         public readonly List<(long S, long E)> Coverage = new List<(long S, long E)>(4);
 
         public bool Closed;
@@ -90,7 +74,7 @@ public sealed class FragmentMergeStorage : IChunkStorage
     }
 
     /// <summary>创建分片合并落盘。</summary>
-    /// <param name="filename">目标文件路径（临时片放在它旁边的 <c>.geziparts</c> 目录）。</param>
+    /// <param name="filename">目标文件路径（临时片放在它旁边的 .geziparts 目录）。</param>
     /// <param name="totalBytes">文件总长度。</param>
     /// <param name="preserveExisting">续传命中时为 true。</param>
     /// <param name="preserveFromOffset">已可信的连续前缀长度（第一个未完成分片的起点）；-1 表示用文件长度。</param>
@@ -158,10 +142,6 @@ public sealed class FragmentMergeStorage : IChunkStorage
         _mergedOffset = merged;
 
         // 🚨 2026-11-22 修「重试/重启后又从头下」：
-        //   原来这里无条件清空临时片目录 —— 于是引擎记着「这片下到 900KB」，
-        //   磁盘上那 900KB 却被删了，写进去就是空洞；而且中断一次就把几 GB 白下的数据丢掉。
-        //   现在：续传时**保留完整的临时片**（文件长度够一整片），只删不完整的那些；
-        //   并把「已合并前缀 + 连续完整片」算成可信前缀交给引擎夹取分片位置（见 TrustedPrefix）。
         if (preserveExisting) AdoptExistingParts();
         else ClearPartsDir();
 
@@ -180,10 +160,7 @@ public sealed class FragmentMergeStorage : IChunkStorage
     /// <summary>已连续合并到目标文件的偏移 —— 可以直接当续传点、也等于「可播放长度」。</summary>
     public long Length => Volatile.Read(ref _mergedOffset);
 
-    /// <summary>
-    /// 落盘层**敢保证**的数据边界：已合并前缀 + 其后连续的完整临时片。
-    /// 引擎必须把每个分片的续传位置夹到这个边界以内，否则会写出空洞（那片永远不完整、永不合并）。
-    /// </summary>
+    /// <summary>落盘层**敢保证**的数据边界：已合并前缀 + 其后连续的完整临时片。</summary>
     public long TrustedPrefix { get; private set; }
 
     /// <summary>已接收但还没合并进目标文件的字节（诊断用）。</summary>
@@ -256,8 +233,6 @@ public sealed class FragmentMergeStorage : IChunkStorage
         }
 
         // 分片合并写是「旁路写 + 合并线程」，Flush 只把临时片的写缓冲推下去；
-        // 真正能否当成「已落盘」由合并偏移兜底（见 _mergedOffset 的裁剪）。
-        // 这里返回 true 表示「推缓冲都成功了」，force=false 时本来就不承诺合并完成。
         return Task.FromResult(true);
     }
 
@@ -316,9 +291,7 @@ public sealed class FragmentMergeStorage : IChunkStorage
 
     // ==================== 内部 ====================
 
-    /// <summary>
-    /// 续传：认领磁盘上已经写完的临时片，删掉写了一半的，并算出可信前缀。
-    /// </summary>
+    /// <summary>续传：认领磁盘上已经写完的临时片，删掉写了一半的，并算出可信前缀。</summary>
     private void AdoptExistingParts()
     {
         long merged = _mergedOffset;
@@ -384,15 +357,6 @@ public sealed class FragmentMergeStorage : IChunkStorage
     private void WriteToPart(long position, byte[] bytes, int length)
     {
         // 🚨🚨 2026-11-22 修：一次写入**可能跨临时片边界**。
-        //
-        //   临时片长（1~16MB，按文件大小定）与引擎分片长（几十 KB ~ 十几 MB，按并发算）
-        //   没有任何对齐关系。原来这里只按起点算一次片号就把整段写进去：
-        //   超出片长的部分被写到了片文件末尾之外，该片的覆盖区间变成 [off, 越界)，
-        //   永远不可能等于 [0, 片长-1] —— 于是**合并一次都不会启动**。
-        //   用户实测现场：122,985,358 字节 / 片长 130,975 / 已下 98.5%，
-        //   「换链全断：已刷盘 0.0 MB」= 目标文件一个字节都没长出来，
-        //   最后长度核对拿到 -1（文件根本不存在）→ 整份重下。
-        //   现在按片边界切开，逐段写进各自所属的临时片。
         long written = 0;
         while (written < length && !_disposed)
         {

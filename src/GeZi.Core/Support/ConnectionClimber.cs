@@ -2,34 +2,16 @@ using System;
 
 namespace GeZi.Core.Support
 {
-    /// <summary>
-    /// 连接数爬山控制器（带迟滞）。
-    ///
-    /// 背景（2026-11-08 用户实测日志）：
-    ///   同一台机器、同一个 443MB 文件，4096 路 24.20 MB/s、2048 路 20.16 MB/s、
-    ///   512 路 5.96 MB/s —— 说明在「服务端还肯给」的区间里，加连接是**线性有效**的；
-    ///   但一旦某家网盘当天把单 IP 配额压到底（例如中位数只剩 5.4 KB/s），
-    ///   继续堆 4096 路不但不涨，反而因为 NAT 会话表 / 路由器队列溢出丢包而变慢。
-    ///
-    /// 所以不能永远用「用户设多少就开多少」，也不能盲目减半（减到 512 可能直接掉 4 倍）。
-    /// 正确做法是**爬山**：小步加、看总量涨不涨、不涨就退回拐点并记住。
-    ///
-    /// 三条硬约束（用户 2026-11-08 明确指定）：
-    ///   ① 每 <see cref="AdjustIntervalMs"/>（30 秒）最多调一次，绝不允许来回抖；
-    ///   ② 只有「加完 N 路总量反而降 15% 以上」才判定加错了、要回退；
-    ///   ③ 记住拐点（<see cref="Ceiling"/>），后续不再越过它，避免反复试探同一堵墙。
-    ///
-    /// 纯计算、无 I/O、无计时器 —— 时间由调用方以 <c>nowMs</c> 传入，所以能被自检逐条断言。
-    /// </summary>
+    /// <summary>连接数爬山控制器（带迟滞）。</summary>
     public sealed class ConnectionClimber
     {
-        /// <summary>两次调整的最小间隔（毫秒）。用户指定 30 秒。</summary>
+        /// <summary>两次调整的最小间隔（毫秒）。</summary>
         public const int AdjustIntervalMs = 30000;
 
-        /// <summary>每次上调的比例（百分比）。25% 是「一次加得够看出来、又不至于一下跳太多」的折中。</summary>
+        /// <summary>每次上调的比例（百分比）。</summary>
         public const int StepUpPercent = 25;
 
-        /// <summary>判定「加错了」的容许下降比例（百分比）。用户指定 15%。</summary>
+        /// <summary>判定「加错了」的容许下降比例（百分比）。</summary>
         public const int RevertDropPercent = 15;
 
         /// <summary>总速度连续这么多毫秒为 0 视为「彻底停滞」，允许立刻降一档（不受 30 秒限制）。</summary>
@@ -38,14 +20,7 @@ namespace GeZi.Core.Support
         /// <summary>爬坡的最小连接数。低于这个数字就没有「加连接」的意义了。</summary>
         public const int MinTarget = 16;
 
-        /// <summary>
-        /// 拐点记忆的有效期（毫秒）。超过这个时间没人提起，就忘掉重新试探。
-        ///
-        /// 🚨 为什么必须有过期：CDN 抖一下就会让某 30 秒的总速度掉 15% 以上，
-        ///    如果一次抖动就永久把 <see cref="Ceiling"/> 钉死在低位，
-        ///    当天剩下的时间都爬不回去了 —— 那是最坏的自伤。
-        ///    5 分钟是「够长到不会反复试探同一堵墙、够短到能跟上服务端策略变化」的折中。
-        /// </summary>
+        /// <summary>拐点记忆的有效期（毫秒）。</summary>
         public const int CeilingForgetMs = 300000;
 
         private long _lastAdjustMs = -1;
@@ -58,7 +33,7 @@ namespace GeZi.Core.Support
         /// <summary>当前建议的目标并发数。0 表示「还没开始爬，用调用方给的初值」。</summary>
         public int Target { get; private set; }
 
-        /// <summary>已探明的拐点（曾在这里加过连接却变慢）。<see cref="int.MaxValue"/> 表示尚未探明。</summary>
+        /// <summary>已探明的拐点（曾在这里加过连接却变慢）。</summary>
         public int Ceiling { get { return _ceiling; } }
 
         /// <summary>上次调整时的总速度（字节/秒），用于下次比较。</summary>
@@ -77,15 +52,8 @@ namespace GeZi.Core.Support
             Target = startTarget > 0 ? startTarget : 0;
         }
 
-        /// <summary>彻底清空（含拐点记忆），用于用户改档位 / 换任务。</summary>
-        public void ResetAll(int startTarget)
-        {
-            Reset(startTarget);
-        }
 
-        /// <summary>
-        /// 喂一次观测，返回**新的目标并发数**（&lt;= 0 表示这次不调整，调用方沿用原值）。
-        /// </summary>
+        /// <summary>喂一次观测，返回**新的目标并发数**（&lt;= 0 表示这次不调整，调用方沿用原值）。</summary>
         /// <param name="nowMs">当前时间（毫秒，可用 Environment.TickCount）。</param>
         /// <param name="totalBps">当前总速度（字节/秒）。</param>
         /// <param name="hardCeiling">硬上限（用户档位天花板），任何情况下不超过它。</param>
@@ -180,8 +148,6 @@ namespace GeZi.Core.Support
             }
 
             // 总速度没降（含小幅波动、含上涨）⇒ 说明还能吃，继续小步加。
-            //   但如果「加完了在飞数根本没涨」，说明瓶颈不在我们这边（片不够分/服务端不接），
-            //   再加也没用，保持不动。
             if (inFlight > 0 && inFlight < MinTarget)
                 return 0;
 

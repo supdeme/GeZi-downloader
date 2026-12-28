@@ -17,14 +17,7 @@ public abstract class AbstractDownloadService : IDownloadService, IDisposable
     protected ILogger _logger;
     protected SemaphoreSlim _parallelSemaphore;
 
-    /// <summary>
-    /// 当前真正在跑的 worker 数。
-    /// <para>为什么需要它：bezzad 原本用
-    /// <c>ParallelCount - _parallelSemaphore.CurrentCount</c> 算活跃数，
-    /// 但启用抢占的路径（<c>ParallelDownloadWithPreemption</c>）走的是自己的
-    /// worker 池 + <c>DownloadChunkNoSemaphore</c>，<b>根本不经过那个信号量</b> ——
-    /// 于是活跃数恒等于 0，UI 的「连接车道」永远是全灰。</para>
-    /// </summary>
+    /// <summary>当前真正在跑的 worker 数。</summary>
     protected int _liveWorkers;
     protected readonly SemaphoreSlim _singleInstanceSemaphore = new SemaphoreSlim(1, 1);
     protected CancellationTokenSource _globalCancellationTokenSource;
@@ -57,13 +50,6 @@ public abstract class AbstractDownloadService : IDownloadService, IDisposable
         Package = new DownloadPackage();
 
         // ⚠️ 迁入改造（GeZi）：这里原本会无条件改写 ServicePointManager 的全局静态设置，
-        // 对我们有害：
-        //   1. ServerCertificateValidationCallback 会放行「过期证书」与「自签根证书」，
-        //      而且是**进程级**的 —— 一旦装上，所有 HTTPS 连接（含各网盘 API）一起降级。
-        //   2. DefaultConnectionLimit=1000 / MaxServicePointIdleTime=10000 会覆盖
-        //      GeZi 的 NetworkConfig.Apply()（512 / 120000）。
-        //   3. SecurityProtocol 只到 TLS 1.2，会覆盖我们需要的 TLS 1.3。
-        // 因此改为显式开关，默认不动全局状态，由产品侧 NetworkConfig 统一管理。
         if (Options.ApplyGlobalServicePointSettings)
         {
             ApplyGlobalServicePointSettings();
@@ -156,11 +142,6 @@ public abstract class AbstractDownloadService : IDownloadService, IDisposable
                 await CancelTaskAsync().ConfigureAwait(false);
 
             // 🚨 2026-12-04（T12 死锁）：必须 ConfigureAwait(false)。
-            //    Clear 会被 IDisposable.Dispose 用同步方式等待（Dispose 是同步接口），
-            //    而调用方常常是 WPF UI 线程。若这里把续体 post 回 UI 线程，
-            //    UI 线程却正卡在 Wait() 上等 Clear 完成 → 两边互等，永远解不开。
-            //    （另一个前置条件：正在跑的下载会一直占着这个信号量，
-            //      所以这段等待可能持续到下载收尾，绝非「瞬时完成」。）
             if (_singleInstanceSemaphore != null)
             {
                 await _singleInstanceSemaphore.WaitAsync().ConfigureAwait(false);
@@ -261,9 +242,7 @@ public abstract class AbstractDownloadService : IDownloadService, IDisposable
         DownloadFileCompleted?.Invoke(this, e);
     }
 
-    /// <summary>
-    /// 取当前活跃分片数：优先用抢占路径维护的真实计数，回退到信号量差值。
-    /// </summary>
+    /// <summary>取当前活跃分片数：优先用抢占路径维护的真实计数，回退到信号量差值。</summary>
     protected int LiveActiveChunks()
     {
         int live = Volatile.Read(ref _liveWorkers);
@@ -280,9 +259,7 @@ public abstract class AbstractDownloadService : IDownloadService, IDisposable
         return busy > 0 ? busy : 0;
     }
 
-    /// <summary>
-    /// 汇总一次分片进度并对外广播。
-    /// </summary>
+    /// <summary>汇总一次分片进度并对外广播。</summary>
     /// <remarks>
     /// 改成 <c>virtual</c> 是为了让 <see cref="DownloadService"/> 能把「抢占切出的尾巴分片」
     /// 的字节数补进 <see cref="DownloadPackage.ExtraReceivedBytes"/> ——
@@ -291,14 +268,10 @@ public abstract class AbstractDownloadService : IDownloadService, IDisposable
     protected virtual void OnChunkDownloadProgressChanged(object sender, DownloadProgressChangedEventArgs e)
     {
         // 🚨 已取消就不再广播进度：取消后 worker 还在收尾（关连接、落盘、记账），
-        // 这段时间冒出来的进度事件会把界面上「已取消」的任务又刷成「下载中 xx%」，
-        // 用户看到进度还在跳会以为取消没生效。取消后的状态由界面自己定格。
         if (IsCancelled)
             return;
 
         // 只有「服务端没给总长」时才允许用已下载量顶替总长（未知长度的流式下载）。
-        // 原来无条件改写，一旦 Done 因重复下载/重连重下而虚高，总长就被抬高，
-        // 进度条永远到不了 100% —— 这是「100% 假象」的另一条来源。
         if (Package.TotalFileSize <= 0 && e.ReceivedBytesSize > 0)
             Package.TotalFileSize = e.ReceivedBytesSize;
 
@@ -323,9 +296,7 @@ public abstract class AbstractDownloadService : IDownloadService, IDisposable
         DownloadProgressChanged?.Invoke(this, totalProgressArg);
     }
 
-    /// <summary>
-    /// 主动广播一次「阶段」进度（收尾、校验等无网络流量的阶段）。
-    /// </summary>
+    /// <summary>主动广播一次「阶段」进度（收尾、校验等无网络流量的阶段）。</summary>
     /// <remarks>
     /// 与 <see cref="OnChunkDownloadProgressChanged"/> 的区别：**不碰带宽统计**。
     /// 那个方法会用 <c>ProgressedByteSize</c> 重算速度，传 0 进去会把速度算成 0，
@@ -356,9 +327,32 @@ public abstract class AbstractDownloadService : IDownloadService, IDisposable
         }
     }
 
-    /// <summary>
-    /// 广播一帧「已完成」的最终进度：<c>ReceivedBytesSize</c> 直接取文件总长。
-    /// </summary>
+    /// <summary>补发一帧当前进度（不碰带宽统计）——救援补齐分片账后让界面立刻看到进度上涨。</summary>
+    protected void RaiseProgressSnapshot()
+    {
+        var arg = new DownloadProgressChangedEventArgs(nameof(DownloadService))
+        {
+            TotalBytesToReceive = Package.TotalFileSize,
+            ReceivedBytesSize = Package.EffectiveReceivedBytes,
+            BytesPerSecondSpeed = _bandwidth.Speed,
+            AverageBytesPerSecondSpeed = _bandwidth.AverageSpeed,
+            DisplaySpeed = _bandwidth.SmoothedSpeed,
+            ProgressedByteSize = 0,
+            ReceivedBytes = null,
+            ActiveChunks = LiveActiveChunks(),
+            Phase = Package.Phase,
+        };
+        try
+        {
+            DownloadProgressChanged?.Invoke(this, arg);
+        }
+        catch
+        {
+            // 观察者异常不能影响下载主流程。
+        }
+    }
+
+    /// <summary>广播一帧「已完成」的最终进度：ReceivedBytesSize 直接取文件总长。</summary>
     /// <remarks>
     /// 🚨 为什么需要它（2026-10-25 实测反馈「有些没到 100% 就显示已完成」）：
     /// 任务完成时界面百分比停在 <b>99.9%</b>，原因有两层 ——
@@ -375,10 +369,6 @@ public abstract class AbstractDownloadService : IDownloadService, IDisposable
     {
         Package.Phase = null;
         // 🚨 2026-11-06：不能再无条件把 Done 钉成总长。
-        //   实测日志：哈希复核「本地只读到 0/262144 字节」，却因为
-        //   「按服务器声明的长度下完」被判文件可用，随后界面直接从 0 跳到 45MB。
-        //   顺序写下 ReceivedBytesSize 只是分片计数，不代表文件真的落了盘。
-        //   这里改用实际文件长度，避免进度条撒谎。
         long actualLen = -1;
         try
         {
@@ -415,9 +405,7 @@ public abstract class AbstractDownloadService : IDownloadService, IDisposable
         _logger = logger;
     }
 
-    /// <summary>
-    /// 显式套用 bezzad 原有的全局网络设置。
-    /// </summary>
+    /// <summary>显式套用 bezzad 原有的全局网络设置。</summary>
     /// <remarks>
     /// 只有独立使用本引擎、且没有自己的 <c>NetworkConfig</c> 时才应该调用。
     /// GeZi 主程序**不要**打开：<c>DownloadConfiguration.ApplyGlobalServicePointSettings</c>
@@ -432,25 +420,13 @@ public abstract class AbstractDownloadService : IDownloadService, IDisposable
         ServicePointManager.MaxServicePointIdleTime = 10000;
     }
 
-    /// <summary>Dispose 时最多等 <see cref="Clear"/> 多久（毫秒）。</summary>
+    /// <summary>Dispose 时最多等 多久（毫秒）。</summary>
     private const int DisposeClearTimeoutMs = 2000;
 
     public virtual void Dispose()
     {
         // 🚨 2026-12-04（T12 死锁）：这里原来是 <c>Clear().Wait()</c>，有两个坑：
-        //   ① Clear 要拿 _singleInstanceSemaphore，而**正在跑的下载会一直占着它**
-        //      （DownloadService.StartDownload 整个下载期间都持有）—— 同步等 = 等到下载结束；
-        //   ② Clear 里的 await 会捕获调用方的 SynchronizationContext。如果 Dispose 是在
-        //      WPF UI 线程上调的（IDisposable 常见用法），续体被 post 回 UI 线程，
-        //      而 UI 线程正卡在 Wait() 上 → **直接死锁**。
-        //
-        // 三步拆开，任何一步都不再把调用方钉死：
-        //   ① 先 CancelAsync()：让占着信号量的下载尽快退出（原来 Dispose 不取消，
-        //      忙时 Dispose 必然等到下载自然结束）；
-        //   ② 把 Clear() 放到**没有 SynchronizationContext** 的线程池线程上跑，
-        //      它内部的 await 就不会再往 UI 线程投递；
-        //   ③ 最多等 DisposeClearTimeoutMs，超时只记日志 —— 资源会在下载收尾时自行释放，
-        //      绝不能让一次 Dispose 把整个界面卡死。
+        // 绝不能让一次 Dispose 把整个界面卡死。
         try
         {
             CancelAsync();

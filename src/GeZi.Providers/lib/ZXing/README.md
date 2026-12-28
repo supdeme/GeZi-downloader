@@ -1,41 +1,47 @@
-# ZXing.Net（本地固化引用）
+# ZXing.Net（本地固化引用，QR 裁剪版）
 
-本目录下的 DLL **不作为 NuGet 包依赖**，而是以普通程序集形式随仓库分发，
+本目录的 `zxing.dll` 是从上游源码**自行裁剪编译**的产物，只保留二维码解码能力：
+体积 532 KB → **134 KB**。它不是 NuGet 包依赖，而是以普通程序集随仓库分发，
 这样本项目依然满足「零 NuGet、可完全离线构建」的约束 —— 任何机器 clone 下来直接 build 即可。
 
 ## 来源
 
 | 项 | 值 |
 |---|---|
-| 包 | `ZXing.Net` |
-| 版本 | **0.16.11** |
-| 作者 | Michael Jahn |
+| 上游 | ZXing.Net **0.16.11**（tag `v0.16.11.0`） |
+| 作者 | Michael Jahn / The ZXing Authors |
 | 许可 | **Apache-2.0**（https://licenses.nuget.org/Apache-2.0） |
 | 项目地址 | https://github.com/micjahn/ZXing.Net/ |
-| 取用文件 | `lib/net48/zxing.dll` → `zxing.dll`（532 KB） |
-| 附带 | `zxing.xml`（XML 文档注释，IntelliSense 用，不参与编译） |
+| 产物 | `zxing.dll`（约 134 KB，程序集名 `ZXing`，版本 0.16.11.0） |
+| 裁剪源码 | `tools/ZXingTrimmed/src/`（上游 `Source/lib/` 的子集，`MultiFormatReader.cs` 已改写） |
 
-> ⚠️ **文件名一律小写**。包内本来就是小写 `zxing.dll`，而
-> `GeZi.exe` 经 ProjectReference 传递复制时 MSBuild 也会规范化成小写 ——
-> 源文件跟着写小写，才能保证各平台/打包工具下名字完全一致
+> ⚠️ **文件名一律小写**。`GeZi.exe` 经 ProjectReference 传递复制时 MSBuild 会按程序集名
+> 规范化成小写 `zxing.dll`；源文件跟着写小写，才能保证各平台/打包工具下名字完全一致
 > （Windows 大小写不敏感，大小写不一致的坑在本机看不出来）。
 
-## 重新获取方式
+## 裁剪范围
 
-```bash
-curl -sL -o zxing.nupkg \
-  https://api.nuget.org/v3-flatcontainer/zxing.net/0.16.11/zxing.net.0.16.11.nupkg
-# 解压其中的 lib/net48/zxing.dll，保持**小写文件名**放回本目录
+保留：`BarcodeReaderGeneric` / `BarcodeReader`（Bitmap）、`BitmapLuminanceSource`、
+`common/`（BitMatrix、HybridBinarizer、Reed-Solomon 等）、`qrcode/decoder`、
+`qrcode/detector`、`multi/`（`QRCodeMultiReader`）。
+
+移除：Aztec / DataMatrix / MaxiCode / PDF417 / IMB / 全部一维码（`oned/`）、
+全部 Writer 与 Encoder、Silverlight / UWP / Xamarin / NetStandard 平台文件、
+`BitMatrix.ToBitmap`（渲染用，依赖已删的 OneD）。
+
+> `MultiFormatReader` 被改写成只调用 `QRCodeReader`（上游版本会构造所有码制的 reader）。
+> 因此 `QrDecoder.Formats` 只能包含 `QR_CODE` —— 加别的码制会让识别直接返回 null。
+> 分享若只给一维条码图，现在解不出来（这是裁剪换来的体积，属已知取舍）。
+
+## 重新构建
+
+```powershell
+dotnet build tools/ZXingTrimmed/ZXingTrimmed.csproj -c Release
+copy tools\ZXingTrimmed\bin\Release\net48\ZXing.dll src\GeZi.Providers\lib\ZXing\zxing.dll
 ```
 
-## 为什么不用 PackageReference
+构建后跑一遍 `GeZi.SelfTest.exe`，并用真实分享二维码截图验一次 `QrDecoder.DecodeFile`。
 
-1. 保持「离线构建」：不需要网络还原、不依赖 NuGet 源可用性。
-2. 分发更简单：`ZXing.dll` 与 `GeZi.Core.dll` 同级复制到输出目录，不引入包还原这一环。
-3. 体积可控：net48 版是**单文件、零依赖**（不走 netstandard，不需要 `NETStandard.Library`）。
+## 历史
 
-## 用途
-
-`GeZi.Core.Support.QrDecoder` 用它把图片中的二维码解码成文本
-（夸克分享有时只给二维码图片而不给链接）。与 `QrEncoder`（自写的零依赖编码器）配对：
-编码自己写，解码用成熟库 —— 解码要处理透视校正与 Reed-Solomon 纠错，不值得自己造。
+2026-12-20 之前是直接取 NuGet 包 `lib/net48/zxing.dll`（532 KB，全码制）。

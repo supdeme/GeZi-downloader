@@ -1,15 +1,4 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Collections.Generic;
@@ -24,29 +13,7 @@ using System.Windows.Threading;
 
 namespace GeZi.Controls
 {
-    /// <summary>
-    /// 横向滚轮选择器（Horizontal Wheel Picker）。
-    /// <para>
-    /// 2026-12-06（用户要求）：把「单家网盘连接数」弹窗里的下拉框换成这个 ——
-    /// 选中项固定在视口正中、两侧做滚筒透视（越远越淡越小）、松手吸附到最近一项。
-    /// 它**不是**横向轮播图：轮播一次一项、选中在侧边；这里选中永远在中心，
-    /// 滚动轴从纵向换成横向，其余手感与 iOS 的 wheel picker 一致。
-    /// </para>
-    /// <para>
-    /// 为什么不用 ComboBox：连接数是**离散档位**（16…4096，十来个值），
-    /// 下拉要点两下才看到全部、还要在一列文字里找；横向滚轮一眼看到前后几档，
-    /// 左右拨一格就是相邻档位，适合这种「短数字 + 有顺序」的选择。
-    /// </para>
-    /// <para>
-    /// 交互规则（与用户商定）：
-    /// <list type="bullet">
-    /// <item>中心判定＝「选项中心离视口中心最近」，不是第一个可见项；</item>
-    /// <item>鼠标拖动跟手、松手吸附；触摸走 WPF 原生 Panning，惯性停下后同样吸附；</item>
-    /// <item>点击左右项平滑滚到中心；← / → 键移动一项；滚轮一格一项；</item>
-    /// <item>只有**吸附完成**才算选中（拖动过程中不写配置），避免拖一下就把档位写十次。</item>
-    /// </list>
-    /// </para>
-    /// </summary>
+    /// <summary>横向滚轮选择器（Horizontal Wheel Picker）。</summary>
     public sealed class HorizontalWheelPicker : Grid
     {
         // ── 尺寸：改这几个数就能整体放大缩小 ──
@@ -57,9 +24,6 @@ namespace GeZi.Controls
         private const double ViewHeight = 56;
 
         // ⚠️ 所有项字号固定。滚动时**绝不改 FontSize / FontWeight** ——
-        // 改字号会让 TextBlock 重新测量，滚动中每帧全部项重排，直接就是卡的根源。
-        // 「中心大、两侧小」全部用 RenderTransform 的缩放表达（只重绘、不重排），
-        // 字重则在**吸附完成后**才改一次。
         private const double BaseFontSize = 15;
         private const double SnapDurationMs = 220;
         private const double DragThreshold = 4;
@@ -72,12 +36,19 @@ namespace GeZi.Controls
         private readonly List<Border> _itemBorders = new List<Border>();
         private readonly List<TextBlock> _itemTexts = new List<TextBlock>();
 
+        // 2026-12-26（用户：「横向滚轮的白色滑块改成平滑动画，不要闪现」）：
+        // 白底胶囊改成独立滑块，位置每帧平滑跟随选中项（不再在 d<0.5 切换时瞬间跳）。
+        private readonly Border _thumb;
+        private readonly TranslateTransform _thumbShift;
+        private int _thumbIndex = -1;
+
         private readonly DispatcherTimer _idleTimer;
         private bool _snapTicking;
 
         private Brush _primaryBrush;
         private Brush _secondaryBrush;
         private Brush _indicatorBrush;
+        private Brush _surfaceBrush;
 
         private int _selected = -1;
         private bool _dragging;
@@ -126,6 +97,22 @@ namespace GeZi.Controls
             _headSpacer = new Border();
             _tailSpacer = new Border();
             _scroll.Content = _panel;
+
+            _thumbShift = new TranslateTransform(0, 0);
+            _thumb = new Border
+            {
+                Width = ItemWidth * 1.45,
+                Height = ItemHeight * 1.45,
+                CornerRadius = new CornerRadius(11.5),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false,
+                RenderTransform = _thumbShift,
+                Visibility = Visibility.Collapsed,
+            };
+            var thumbLayer = new Grid { IsHitTestVisible = false };
+            thumbLayer.Children.Add(_thumb);
+            Children.Add(thumbLayer);
             Children.Add(_scroll);
 
             Children.Add(BuildIndicatorLayer());
@@ -175,7 +162,7 @@ namespace GeZi.Controls
             }
         }
 
-        /// <summary>填充选项并定位到 <paramref name="selectedIndex"/>（不做动画）。</summary>
+        /// <summary>填充选项并定位到 （不做动画）。</summary>
         public void SetItems(IList<string> labels, int selectedIndex)
         {
             if (labels == null) labels = new string[0];
@@ -204,6 +191,7 @@ namespace GeZi.Controls
                     Height = ItemHeight,
                     Margin = new Thickness(ItemGap / 2, 0, ItemGap / 2, 0),
                     Background = Brushes.Transparent,
+                    CornerRadius = new CornerRadius(8),
                     VerticalAlignment = VerticalAlignment.Center,
                     RenderTransformOrigin = new Point(0.5, 0.5),
                     RenderTransform = new ScaleTransform(1, 1),
@@ -219,6 +207,8 @@ namespace GeZi.Controls
 
             _selected = Math.Max(0, Math.Min(_itemBorders.Count - 1, selectedIndex));
             _lastTickedIndex = _selected;
+            _thumbIndex = _selected;
+            _thumbShift.X = 0;
             RefreshBrushes();
             UpdateSpacers();
 
@@ -284,6 +274,9 @@ namespace GeZi.Controls
             _indicatorBrush = TryFindResource("BorderBrush") as Brush
                 ?? TryFindResource("TextTertiaryBrush") as Brush
                 ?? Brushes.LightGray;
+            // 2026-12-26：选中项白底胶囊（像 iOS 滚轮选中条）。
+            _surfaceBrush = TryFindResource("SurfaceBrush") as Brush ?? Brushes.White;
+            if (_thumb != null) _thumb.Background = _surfaceBrush;
 
             // 指示线不是普通 child（在 slot 里），遍历一次给它上色即可。
             foreach (var overlay in Children)
@@ -366,6 +359,15 @@ namespace GeZi.Controls
                 if (!ReferenceEquals(text.Foreground, brush))
                     text.Foreground = brush;
             }
+
+            // 2026-12-26 第十八轮（用户：「滑块动画怎么不跟手，应该同时」）：
+            // 白底胶囊直接跟着吸附目标项走（和数字同步移动，不再插值滞后）。
+            if (_thumb != null)
+            {
+                if (_thumb.Visibility != Visibility.Visible) _thumb.Visibility = Visibility.Visible;
+                int sel = _thumbIndex >= 0 ? _thumbIndex : (_selected >= 0 ? _selected : 0);
+                _thumbShift.X = spacer + sel * Step + Step / 2 - offset - center;
+            }
         }
 
         private void UpdateAutomationValue()
@@ -397,20 +399,36 @@ namespace GeZi.Controls
             bool changed = index != _selected;
             _selected = index;
 
-            // 字重只在这里改一次（滚动已经停下），不会让拖拽过程重排。
-            if (changed)
-            {
-                for (int i = 0; i < _itemTexts.Count; i++)
-                {
-                    var want = i == index ? FontWeights.SemiBold : FontWeights.Normal;
-                    if (!Equals(_itemTexts[i].FontWeight, want)) _itemTexts[i].FontWeight = want;
-                }
-            }
-
+            // 2026-12-26（用户：「每次切换档位的时候数字的粗细会变粗，这就造成了一种以为是卡顿的感觉」）：
+            // 不再改字重（固定 Normal），选中项靠颜色 + 放大 + 白底胶囊区分。
             UpdateVisuals();
             UpdateAutomationValue();
             if (raise && changed)
                 SelectedIndexChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        /// <summary>2026-12-26（用户：「一直按着左键或右键切换的速度就会变快」）：
+        /// 键盘按住连发时直接跳到目标档位（无 220ms 吸附动画），单次按键仍走吸附动画。</summary>
+        public void StepBy(int delta, bool fast)
+        {
+            if (_itemBorders.Count == 0) return;
+            int v = Math.Max(0, Math.Min(_itemBorders.Count - 1, _selected + delta));
+            if (v == _selected) return;
+            if (fast)
+            {
+                StopSnapTicking();
+                _snapDone = null;
+                _programScroll = true;
+                try { _scroll.ScrollToHorizontalOffset(v * Step); }
+                finally { _programScroll = false; }
+                _thumbIndex = v;
+                SetSelected(v, true);
+                UpdateVisuals();
+            }
+            else
+            {
+                AnimateTo(v * Step, () => SetSelected(v, true));
+            }
         }
 
         private void AnimateTo(double target, Action done)
@@ -423,6 +441,7 @@ namespace GeZi.Controls
             _snapDone = null;
             _snapFrom = _scroll.HorizontalOffset;
             _snapTo = target;
+            _thumbIndex = (int)Math.Round(target / Step);
             _snapStart = DateTime.UtcNow;
             _snapDone = done;
 
@@ -441,12 +460,7 @@ namespace GeZi.Controls
             StartSnapTicking();
         }
 
-        /// <summary>
-        /// 用 CompositionTarget.Rendering 而不是 16ms 的 DispatcherTimer 驱动吸附动画。
-        /// Timer 在 WPF 里和渲染不同步，容易出现两帧画在同一帧、
-        /// 或一帧里跳两次 —— 看起来就是“一顿一顿”。Rendering 每一帧只调一次，
-        /// 与显示器刷新同步，吸附才是匀速的。
-        /// </summary>
+        /// <summary>用 CompositionTarget.Rendering 而不是 16ms 的 DispatcherTimer 驱动吸附动画。</summary>
         private void StartSnapTicking()
         {
             if (_snapTicking) return;
@@ -579,11 +593,7 @@ namespace GeZi.Controls
             if (HandleNavigationKey(e.Key)) e.Handled = true;
         }
 
-        /// <summary>
-        /// 处理一个导航按键；返回 true 表示已被选择器吃掉。
-        /// 对齐 W3C APG 的 Listbox / Combobox 键盘规范：上下键移动一项（横向选择器里左右键同义），
-        /// Home / End 到首尾（选项超过 5 个时强烈推荐），PageUp / PageDown 跳五项。
-        /// </summary>
+        /// <summary>处理一个导航按键；返回 true 表示已被选择器吃掉。</summary>
         public bool HandleNavigationKey(Key key)
         {
             if (_itemBorders.Count == 0) return false;
@@ -610,31 +620,15 @@ namespace GeZi.Controls
 
         // ────────────────────────── 选择音效 ──────────────────────────
 
-        private const uint SndAsync = 0x0001;
+
         private const uint SndNoDefault = 0x0002;
         private const uint SndMemory = 0x0004;
 
-        /// <summary>
-        /// 直接用 winmm 的 PlaySound 播内存 WAV。
-        /// <para>
-        /// 2026-12-06（用户反馈「根本没声音」）：原来用 <c>System.Media.SoundPlayer</c>，
-        /// 它把异常全吞了，失败也没人知道。PlaySound 会返回 bool，
-        /// 失败能拿到 Win32 错误码，至少能在日志里看到为什么没声。
-        /// </para>
-        /// </summary>
+        /// <summary>直接用 winmm 的 PlaySound 播内存 WAV。</summary>
         [DllImport("winmm.dll", EntryPoint = "PlaySoundW", SetLastError = true)]
         private static extern bool PlaySound(IntPtr data, IntPtr hmod, uint flags);
 
-        /// <summary>
-        /// 音频字节必须放在**固定的非托管内存**里。
-        /// <para>
-        /// ⚠️ 这就是「代码没报错但完全没声音」的真因：PlaySound 南传 <c>byte[]</c> 时，
-        /// 默认 marshaler 会临时分配非托管内存、**调用返回后立即释放**。
-        /// 而 <c>SND_ASYNC | SND_MEMORY</c> 要求内存在整个播放期间一直有效 ——
-        /// 等声卡真正开始读时，块已经被释放了，于是静默失败（返回值还是 true）。
-        /// 同步播放（无 SND_ASYNC）不会露这个问题，所以自检里「能播」与真实滚动时「没声」并存。
-        /// </para>
-        /// </summary>
+        /// <summary>音频字节必须放在**固定的非托管内存**里。</summary>
         private static readonly IntPtr TickWavPtr = AllocTickWav();
 
         private static IntPtr AllocTickWav()
@@ -642,9 +636,6 @@ namespace GeZi.Controls
             try
             {
                 // ⚠️ 不能用另一个静态字段：C# 静态字段按**声明顺序**初始化，
-                // 本字段在文件前面、TickWavBytes 在后面 ——
-                // 这里取它会拿到 null，于是每次都提前 return（这就是刚才自检
-                // 从 ok 变成 fail、err=0 的原因）。直接现生成一份最干净。
                 var bytes = BuildTickWav();
                 if (bytes == null || bytes.Length == 0) return IntPtr.Zero;
                 var ptr = Marshal.AllocHGlobal(bytes.Length);
@@ -670,9 +661,6 @@ namespace GeZi.Controls
             if (TickWavPtr == IntPtr.Zero) return;
 
             // 2026-12-06：改成**后台线程同步播放**。
-            // 异步（SND_ASYNC）那条路在这台机器上返回 true 却听不到，
-            // 而自检里同步播放是能拿到成功的 —— 同步调用不依赖"内存活多久""消息泵在不在"，
-            // 是最不容易被环境坑掉的路径；10ms 的阻塞丢给线程池，不占 UI 线程。
             System.Threading.Tasks.Task.Run(() =>
             {
                 try
@@ -692,15 +680,7 @@ namespace GeZi.Controls
 
         // ────────────────────────── 音频设备保活 ──────────────────────────
 
-        /// <summary>
-        /// 选择器显示期间保持音频设备处于「活动」状态。
-        /// <para>
-        /// 2026-12-06（用户实测）：“只有电脑正在播放另一个音频时才能听到” ——
-        /// 这是 Windows 音频端点闲置后休眠：设备休眠时，一段 10ms 的短音往往
-        /// 还没把硬件唤醒就已经放完了，于是“没声音”。别的音频在放时设备一直醒着，
-        /// 所以能听到。这里用一条极低音量的循环静音流把设备托住。
-        /// </para>
-        /// </summary>
+        /// <summary>选择器显示期间保持音频设备处于「活动」状态。</summary>
         private void StartAudioKeepAlive()
         {
             try
@@ -796,10 +776,7 @@ namespace GeZi.Controls
             }
         }
 
-        /// <summary>
-        /// 诊断用：**同步**播放一次选择音，返回底层 PlaySound 的结果。
-        /// 存取器里它会输出 TickSoundPlay=ok/错误码，用来区分「没调用」与「调用了但播不出声」。
-        /// </summary>
+        /// <summary>诊断用：**同步**播放一次选择音，返回底层 PlaySound 的结果。</summary>
         public static bool SelfTestSound(out int error)
         {
             error = 0;
@@ -820,11 +797,7 @@ namespace GeZi.Controls
             }
         }
 
-        /// <summary>
-        /// 合成选择音（16 位 PCM WAV，不依赖任何外部音频文件）。
-        /// 12ms、两个高频分量叠加、指数衰减 —— 听起来像纽扣「嗒」一下，不是提示音；
-        /// 峰值只有量化范围的四分之一，深夜也不刺耳。
-        /// </summary>
+        /// <summary>合成选择音（16 位 PCM WAV，不依赖任何外部音频文件）。</summary>
         private static byte[] BuildTickWav()
         {
             const int rate = 44100;
@@ -832,12 +805,6 @@ namespace GeZi.Controls
             int count = rate * ms / 1000;
 
             // 2026-12-06（用户反馈「太刺耳」）：上一版噪声只过了一级低通（系数 0.35），
-            // 2~6kHz 的能量还在，听感偏「嘶」；峰值 18000 也偏响。这一版：
-            //   ① 两级低通串联（12dB/oct），把高频压到语音以下；
-            //   ② 去掉 900Hz 正弦 —— 那是「电子味」的来源，纯噪声反而更像物理碰撞；
-            //   ③ 峰值降到 12000（约 -11dBFS），显得轻而不是响；
-            //   ④ 加 3 个采样的起音，避免第一个采样从满幅起跳产生的「啪」爆点；
-            //   ⑤ 衰减从 320 提到 560：能量更集中在开头 2ms，尾巴收得干净。
             var random = new Random(0x6765);
             var samples = new short[count];
             double lp1 = 0;

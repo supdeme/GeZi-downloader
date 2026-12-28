@@ -19,28 +19,7 @@ namespace GeZi.Providers.Aliyun
         public string PublicKey;
     }
 
-    /// <summary>
-    /// 阿里云盘网页版「设备会话」签名（secp256k1）。
-    /// <para>
-    /// 协议来源：refs/wenxi/lib/data/providers/aliyun_signature.dart（Flutter 实现，实测可用）。
-    /// 摘要 = sha256("{appId}:{deviceId}:{userId}:{nonce}")，
-    /// 输出紧凑签名 = r(64 hex) + s(64 hex) + recovery(2 hex)，
-    /// 公钥用未压缩格式（04 || x || y）。
-    /// </para>
-    /// <para>
-    /// 为什么需要它：阿里云盘新版对 <c>/adrive/v3/file/list</c>、容量查询等接口
-    /// 强制要求设备会话签名（服务端会返回 DeviceSessionSignatureInvalid /
-    /// InvalidDeviceSession）。缺了签名，access_token 再对也列不出文件 ——
-    /// 这正是「能登录、能看到昵称，但我的网盘一片空白」的根因。
-    /// </para>
-    /// <para>
-    /// 实现策略：ECDSA 运算交给 .NET 自带的 <see cref="ECDsaCng"/>（Windows CNG
-    /// 原生支持 secp256k1，实测 CreateFromFriendlyName 可用），
-    /// 只用 <see cref="BigInteger"/> 补两件 CNG 不直接给的东西：
-    /// 从私钥推导公钥点、以及紧凑签名要求的 recovery id。
-    /// 这样不必手写曲线运算，正确性由系统密码库保证。
-    /// </para>
-    /// </summary>
+    /// <summary>阿里云盘网页版「设备会话」签名（secp256k1）。</summary>
     public static class AliyunSignature
     {
         /// <summary>阿里网页版前端固定的 appId（签名摘要前缀）。</summary>
@@ -70,11 +49,7 @@ namespace GeZi.Providers.Aliyun
             get { return ECCurve.CreateFromFriendlyName("secp256k1"); }
         }
 
-        /// <summary>
-        /// 生成一个新的 64 位十六进制私钥（范围 1 ≤ d &lt; n）。
-        /// 只在首次为该账号创建会话时调用，之后应持久化复用 ——
-        /// 换私钥等于换设备，服务端会要求重新 create_session。
-        /// </summary>
+        /// <summary>生成一个新的 64 位十六进制私钥（范围 1 ≤ d &lt; n）。</summary>
         public static string NewPrivateKeyHex()
         {
             using (var rng = RandomNumberGenerator.Create())
@@ -90,10 +65,7 @@ namespace GeZi.Providers.Aliyun
             }
         }
 
-        /// <summary>
-        /// 从私钥推导未压缩公钥（04 || x || y）。
-        /// 用于 ImportParameters 与持久化 —— CNG 的 ImportParameters 要求同时给 D 和 Q。
-        /// </summary>
+        /// <summary>从私钥推导未压缩公钥（04 || x || y）。</summary>
         public static string DerivePublicKeyHex(string privateKeyHex)
         {
             BigInteger d = RequirePrivateKey(privateKeyHex);
@@ -103,9 +75,7 @@ namespace GeZi.Providers.Aliyun
             return "04" + Hex(pub.X, 32) + Hex(pub.Y, 32);
         }
 
-        /// <summary>
-        /// 计算设备签名。
-        /// </summary>
+        /// <summary>计算设备签名。</summary>
         /// <param name="privateKeyHex">64 位十六进制私钥。</param>
         /// <param name="deviceId">设备 ID（32 位十六进制，本地生成后持久化）。</param>
         /// <param name="userId">阿里账号 user_id（从 /user/get 取）。</param>
@@ -139,10 +109,6 @@ namespace GeZi.Providers.Aliyun
                     },
                 });
                 // ⚠️ 必须用 SignHash 而不是 SignData(digest, SHA256)：
-                //    digest 已经是 sha256(appId:deviceId:userId:nonce) 的结果，
-                //    SignData 会再哈希一次，而 recovery id 是按 e = digest 推的 ——
-                //    两者不一致时签名本身「合法」但 recovery 恢复出错误的公钥，
-                //    服务端只会回一句 InvalidDeviceSession。本轮的 SelfCheck 正是靠这条抓出来的。
                 raw = ecdsa.SignHash(digest);
             }
 
@@ -168,11 +134,7 @@ namespace GeZi.Providers.Aliyun
             };
         }
 
-        /// <summary>
-        /// 自检：生成临时密钥 → 签名 → 用公钥验签 → 从 (r,s,recovery) 反推公钥并与原公钥比对。
-        /// 供 SelfTest 调用，防回归 —— recovery id 算错时服务端只会回一个
-        /// InvalidDeviceSession，很难从错误信息反推，所以必须在这里钉死。
-        /// </summary>
+        /// <summary>自检：生成临时密钥 → 签名 → 用公钥验签 → 从 (r,s,recovery) 反推公钥并与原公钥比对。</summary>
         public static bool SelfCheck(out string detail)
         {
             try
@@ -244,10 +206,7 @@ namespace GeZi.Providers.Aliyun
             }
         }
 
-        /// <summary>
-        /// 从 (r, s, recovery) 反推公钥点：Q = r⁻¹(s·R − e·G)。
-        /// 仅用于自检，正常签名流程不调用。
-        /// </summary>
+        /// <summary>从 (r, s, recovery) 反推公钥点：Q = r⁻¹(s·R − e·G)。</summary>
         private static Point RecoverPublicKey(BigInteger r, BigInteger s, int recovery, byte[] digest)
         {
             BigInteger x = r;
@@ -294,11 +253,7 @@ namespace GeZi.Providers.Aliyun
                 return sha.ComputeHash(Encoding.UTF8.GetBytes(message));
         }
 
-        /// <summary>
-        /// 计算 recovery id：R = u1·G + u2·Q，取 R.y 的奇偶位，
-        /// 若 R.x ≥ n 再置第 2 位。与 wenxi 的
-        /// <c>(point.y.isOdd ? 1 : 0) | (point.x &gt;= n ? 2 : 0)</c> 等价。
-        /// </summary>
+        /// <summary>计算 recovery id：R = u1·G + u2·Q，取 R.y 的奇偶位， 若 R.x ≥ n 再置第 2 位。</summary>
         private static int ComputeRecovery(BigInteger r, BigInteger s, byte[] digest, Point pub)
         {
             BigInteger e = ToBigInteger(digest, 0, digest.Length);
@@ -462,15 +417,7 @@ namespace GeZi.Providers.Aliyun
             return ToBigInteger(be, 0, be.Length);
         }
 
-        /// <summary>
-        /// 大端字节 → BigInteger。
-        /// <para>
-        /// ⚠️ 必须多补一个 0x00 高位字节：<see cref="BigInteger(byte[])"/> 把最后一个字节
-        /// 当作符号位，而曲线参数（p、n、Gx、Gy）最高位都是 1 —— 直接构造会把它们读成**负数**，
-        /// 于是 <c>d &lt; N</c> 永远为假、<c>Mod</c> 全部算错。
-        /// 这个坑在本轮实测中让密钥生成直接死循环。
-        /// </para>
-        /// </summary>
+        /// <summary>大端字节 → BigInteger。</summary>
         private static BigInteger ToBigInteger(byte[] bigEndian, int offset, int count)
         {
             var le = new byte[count + 1];

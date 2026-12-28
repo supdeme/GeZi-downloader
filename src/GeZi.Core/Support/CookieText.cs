@@ -1,15 +1,4 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Collections.Generic;
@@ -17,22 +6,10 @@ using System.Text;
 
 namespace GeZi.Core.Support
 {
-    /// <summary>
-    /// 从"用户手上能拿到的东西"里解析出可用的 Cookie 串。
-    /// 用户反馈：「为什么没有导入 cookie 文件进行登录的功能」——
-    /// 原来只能把 Cookie 文本粘进输入框，但浏览器扩展导出的是**文件**，
-    /// 手动打开复制再粘贴很别扭。这里负责把文件内容变成能用的 Cookie 串。
-    /// 支持的来源（按识别顺序）：
-    ///   1) JSON 数组：<c>[{"name":"a","value":"1","domain":".quark.cn"}, ...]</c>
-    ///      —— Cookie-Editor / EditThisCookie 等扩展的导出格式
-    ///   2) JSON 对象：<c>{"a":"1","b":"2"}</c>（name → value 映射）
-    ///   3) JSON 对象带单个 cookie 字段：<c>{"cookie":"a=1; b=2"}</c>
-    ///   4) 原始 Cookie 串：<c>a=1; b=2</c>（允许带 "Cookie: " 前缀、允许跨行）
-    /// 输出统一成 <c>a=1; b=2</c> —— 就是 <c>Headers["Cookie"]</c> 要的样子。
-    /// </summary>
+    /// <summary>从"用户手上能拿到的东西"里解析出可用的 Cookie 串。</summary>
     public static class CookieText
     {
-        /// <summary>把文件/粘贴板内容解析成 Cookie 串。无法解析时返回空串。</summary>
+        /// <summary>把文件/粘贴板内容解析成 Cookie 串。</summary>
         public static string Parse(string raw)
         {
             if (string.IsNullOrEmpty(raw))
@@ -68,10 +45,7 @@ namespace GeZi.Core.Support
             return Join(ParsePairs(t));
         }
 
-        /// <summary>
-        /// 解析 "a=1; b=2" 形式的键值对。
-        /// 自带实现（不依赖 <c>QuarkSession</c>），这样本类零外部依赖、可单独测试。
-        /// </summary>
+        /// <summary>解析 "a=1; b=2" 形式的键值对。</summary>
         private static Dictionary<string, string> ParsePairs(string s)
         {
             var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -90,20 +64,7 @@ namespace GeZi.Core.Support
             return d;
         }
 
-        /// <summary>
-        /// 已知网盘域名的关键字白名单。
-        /// <para>
-        /// 🚨 2026-10-28 修：原来这里只写了 <c>"quark"</c>，注释却说「必须按域过滤」。
-        /// 结果是**只有夸克的 JSON 导出能用**：UC / 阿里 / 迅雷的导出会被逐条丢弃，
-        /// <c>dict</c> 空 → <see cref="Join"/> 返回空串 → <see cref="Parse"/> 判定
-        /// 「JSON 解析失败」→ 回落到 <see cref="NormalizeRaw"/> 把**整段 JSON 原文**
-        /// 当 Cookie 串塞进请求头（服务端必然 400，而且日志里看不出原因）。
-        /// </para>
-        /// <para>
-        /// 这里只做「认不认识这个域」的判断，不需要知道用户这次登录的是哪一家 ——
-        /// 四家的域互不重叠，全收下来也不会互相污染（各客户端只读自己那几个键）。
-        /// </para>
-        /// </summary>
+        /// <summary>已知网盘域名的关键字白名单。</summary>
         private static readonly string[] KnownPanDomains =
         {
             "quark",        // 夸克：pan.quark.cn / drive-pc.quark.cn
@@ -113,6 +74,13 @@ namespace GeZi.Core.Support
             "aliyundrive",  // 阿里（旧主体）：www.aliyundrive.com
             "aliyun",       // 阿里：*.aliyun.com
             "xunlei",       // 迅雷：pan.xunlei.com / xluser-ssl.xunlei.com
+            "139.com",      // 移动：yun.139.com / caiyun.139.com / *-kd-njs.yun.139.com
+            "115.com",      // 115网盘：webapi.115.com / my.115.com
+            "115cdn",       // 115网盘分享：115cdn.com
+            "115rc",        // 115网盘分享：115rc.com
+            "anxia",        // 115网盘短链：anxia.com
+            "189.cn",       // 天翼：cloud.189.cn / api.cloud.189.cn / open.e.189.cn
+            "mypikpak",     // PikPak：api-drive/user.mypikpak.com
         };
 
         /// <summary>域名是否属于已知网盘（大小写不敏感，子串匹配）。</summary>
@@ -148,8 +116,6 @@ namespace GeZi.Core.Support
             if (arr != null)
             {
                 // ⚠️ 必须按域过滤：用户可能导出**整个浏览器**的 Cookie，
-                //    几百条无关 Cookie 塞进请求头会撑爆 Header 长度限制（服务端 400）。
-                //    但过滤要分两步走 —— 先按白名单收，一条都没收到就全收。
                 var all = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var it in arr)
                 {
@@ -168,8 +134,7 @@ namespace GeZi.Core.Support
                 }
 
                 // 🚨 兜底：白名单一条都没命中时**不要**返回空串。
-                //    返回空串会让 Parse 回落到 NormalizeRaw，把整段 JSON 原文当 Cookie ——
-                //    比不过滤更糟。宁可多收几条无关 Cookie，也不能把 JSON 当 Cookie。
+                // 比不过滤更糟。宁可多收几条无关 Cookie，也不能把 JSON 当 Cookie。
                 if (dict.Count == 0)
                     return Join(all);
                 return Join(dict);
@@ -213,12 +178,6 @@ namespace GeZi.Core.Support
             return "";
         }
 
-        // ────────────────────────────────────────────────────────────
-        // 极简 JSON 解析（只覆盖 cookie 导出会用到的子集：对象 / 数组 / 字符串 / 字面量）
-        // 为什么不用 JavaScriptSerializer：它需要 System.Web.Extensions，
-        // 而给 SDK 风格的 WPF 工程加这个引用会让 XAML 编译器（MarkupCompilePass）报
-        // "Could not find assembly 'System.Web'"，构建直接挂掉。
-        // 为几十行解析逻辑引入这种构建耦合不值得，所以自带一个零依赖的。
         // ────────────────────────────────────────────────────────────
 
         private static object ParseValue(string s, ref int i)

@@ -1,15 +1,4 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Net;
@@ -17,23 +6,10 @@ using System.Net.Sockets;
 
 namespace GeZi
 {
-    /// <summary>
-    /// 把技术异常翻译成用户能看懂的中文。
-    ///
-    /// 为什么需要这一层（2026-10-26 用户要求）：
-    /// 原来很多弹窗直接把 <c>ex.Message</c> 贴出去，用户看到的是
-    /// 「远程服务器返回错误: (400) 错误的请求。」「已取消一个任务。」
-    /// 「无法加载 DLL 'WebView2Loader.dll'。」—— 既不知道发生了什么，也不知道该做什么。
-    /// 这里按异常类型/内层 Win32 码归因，只输出「发生了什么 + 下一步怎么办」。
-    ///
-    /// ⚠️ 绝不吞掉原始信息：调用方仍应把 <c>ex.Message</c> 写进日志（<c>Log</c>/<c>LogDetail</c>），
-    /// 本类只负责**界面**那一句。这样排查时日志里仍有原始错误。
-    /// </summary>
+    /// <summary>把技术异常翻译成用户能看懂的中文。</summary>
     internal static class ErrorText
     {
-        /// <summary>
-        /// 通用异常归因：返回一句中文说明（不含异常原文）。
-        /// </summary>
+        /// <summary>通用异常归因：返回一句中文说明（不含异常原文）。</summary>
         public static string Describe(Exception ex)
         {
             if (ex == null) return "未知错误";
@@ -107,9 +83,7 @@ namespace GeZi
             return "操作失败，详细信息已记入日志";
         }
 
-        /// <summary>
-        /// HTTP 状态码 → 中文原因 + 该做什么。返回 null 表示没有更具体的说法。
-        /// </summary>
+        /// <summary>HTTP 状态码 → 中文原因 + 该做什么。</summary>
         public static string DescribeHttp(int code)
         {
             switch (code)
@@ -144,11 +118,7 @@ namespace GeZi
             }
         }
 
-        /// <summary>
-        /// 下载引擎报回来的错误串 → 中文说明。
-        /// 引擎给的是 <c>"HTTP 400"</c> / <c>"HTTP 400: Bad Request"</c> 这类技术串，
-        /// 直接显示用户看不懂；这里解析出状态码再翻译，识别不了就原样返回。
-        /// </summary>
+        /// <summary>下载引擎报回来的错误串 → 中文说明。</summary>
         public static string DescribeDownloadError(string raw)
         {
             if (string.IsNullOrEmpty(raw)) return "下载失败，原因未知";
@@ -170,14 +140,10 @@ namespace GeZi
             }
 
             // 2026-12-04（T33）：网盘接口的业务错误码。23018 来自迅雷/网盘的直链接口，
-            // 语义在两家之间不一致（直链大小限制 vs 容量不足，T49 待抓包确认），
-            // 所以这里只如实报码 + 两种可能，不武断下结论。
             if (raw.IndexOf("23018", StringComparison.Ordinal) >= 0)
                 return "网盘接口返回 23018（直链大小受限或网盘容量不足，具体含义待确认），详见日志";
 
             // 🚨 不是 HTTP 错误时也要兜一层：引擎可能把 .NET 的英文原始异常串带上来
-            // （典型：「未能解析此远程名称: 'dl-pc-sz-cf.pds.uc.cn'」）。
-            // 界面上不应该出现这种英文原文。
             string friendlyNet = DescribeNetworkRaw(raw);
             if (!string.IsNullOrEmpty(friendlyNet))
                 return friendlyNet;
@@ -187,9 +153,7 @@ namespace GeZi
             return raw;
         }
 
-        /// <summary>
-        /// 把 .NET 网络层的英文原始异常串翻译成中文。识别不了返回 <c>null</c>。
-        /// </summary>
+        /// <summary>把 .NET 网络层的英文原始异常串翻译成中文。</summary>
         private static string DescribeNetworkRaw(string raw)
         {
             if (string.IsNullOrEmpty(raw)) return null;

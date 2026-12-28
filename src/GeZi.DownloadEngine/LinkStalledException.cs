@@ -2,9 +2,7 @@ using System;
 
 namespace GeZi.DownloadEngine
 {
-    /// <summary>
-    /// 「一个字节都不进来了」：产物级停滞看门狗判定这条链已经取不动数据。
-    /// </summary>
+    /// <summary>「一个字节都不进来了」：产物级停滞看门狗判定这条链已经取不动数据。</summary>
     /// <remarks>
     /// 🚨 2026-11-22：和 4xx 那一类完全不同 —— 全程没有任何状态码，
     /// 连接被 CDN 静静关掉或分片请求被反复拒绝，重试又永远没有终点，

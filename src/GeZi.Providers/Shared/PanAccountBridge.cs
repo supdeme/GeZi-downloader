@@ -1,15 +1,4 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Collections.Generic;
@@ -21,22 +10,7 @@ using GeZi.Core.Models;
 
 namespace GeZi.Providers.Shared
 {
-    /// <summary>
-    /// 专打 **<c>pan.quark.cn</c>** 的那几件事（2026-10-11 新增，取代原来的 Python 桥）。
-    /// `pan.quark.cn` 的前置 ALB 按 **TLS ClientHello 指纹**过滤，
-    /// .NET 的 SChannel 会被直接 RST —— 而：
-    ///   · **扫码登录的"换登录态"**（<c>account/info?st=&lt;ticket&gt;</c>）只挂在这个域上，
-    ///     `__pus` / `__puus` 只有它能下发（实测：可达域 uop 在真票据下也只给 `_UP_*`，那是游客态）；
-    ///   · **账号昵称 / 头像** 也只在这个域上。
-    /// 所以这两个功能必须走一条"能过那道墙"的通道。
-    /// <see cref="OpenSslTls"/> —— 直接 P/Invoke 项目固化的 **OpenSSL 3.5.7**
-    /// （<c>lib/OpenSSL/</c>）。实测只有它能过（SChannel ❌ / OpenSSL 3.0.18 ❌ / BouncyCastle ❌）。
-    /// 老实现是"起一个内置 CPython 子进程跑 quark_cookie_helper.py"。
-    /// 代价：包体积 +11MB，而且带着「解释器 + 脚本 + 子进程」这组特征 —— 实测被杀软
-    /// （BitDefender 系）报成 `Gen:Variant.Yogi`。改成 P/Invoke 后 **TLS 指纹完全一致**，
-    /// 但不再需要解释器/脚本/子进程。
-    /// ⚠️ 本类**只负责这两件事**；业务接口一律走 <see cref="QuarkClient"/>（HttpClient/SChannel）。
-    /// </summary>
+    /// <summary>专打 **pan.quark.cn** 的那几件事（2026-10-11 新增，取代原来的 Python 桥）。</summary>
     public static class PanAccountBridge
     {
         private const string Referer = "https://pan.quark.cn/";
@@ -87,18 +61,16 @@ namespace GeZi.Providers.Shared
         public struct AccountInfo
         {
             public bool Ok;
-            /// <summary>昵称。实测来自 <c>data.nickname</c>。</summary>
+            /// <summary>昵称。实测来自 data.nickname。</summary>
             public string Nickname;
-            /// <summary>头像地址。实测来自 <c>data.avatarUri</c>（形如 http://image.quark.cn/…）。</summary>
+            /// <summary>头像地址。实测来自 data.avatarUri（形如 http://image.quark.cn/…）。</summary>
             public string Avatar;
             public string Error;
         }
 
         // ---------------- 账号昵称 / 头像 ----------------
 
-        /// <summary>
-        /// 取账号昵称 + 头像。通道不可用时返回 <c>null</c>（调用方保持原值即可）。
-        /// </summary>
+        /// <summary>取账号昵称 + 头像。通道不可用时返回 null（调用方保持原值即可）。</summary>
         public static AccountInfo? FetchAccountInfo(string cookie)
         {
             if (string.IsNullOrWhiteSpace(cookie)) return null;
@@ -148,13 +120,7 @@ namespace GeZi.Providers.Shared
 
         // ---------------- 用 service_ticket 换登录态 ----------------
 
-        /// <summary>
-        /// 用 service_ticket 换取登录 Cookie。通道不可用时返回 <c>null</c>
-        /// （调用方据此回退到纯 .NET 实现，虽然那条路拿不到登录态）。
-        ///   ① `pan.quark.cn/account/info?st=&lt;ticket&gt;&lw=scan` —— 下发 `__pus` 等；
-        ///   ② 依次请求 <see cref="EnrichUrls"/> 补全 `__puus` 等；
-        ///   ③ 汇总所有 `*.quark.cn` 域的 Cookie，检查关键登录态。
-        /// </summary>
+        /// <summary>用 service_ticket 换取登录 Cookie。</summary>
         public static ExchangeOutcome? Exchange(string ticket)
         {
             if (string.IsNullOrWhiteSpace(ticket))
@@ -234,7 +200,7 @@ namespace GeZi.Providers.Shared
             };
         }
 
-        /// <summary>发一次请求，并把响应里的 Set-Cookie 合并进 <paramref name="jar"/>。</summary>
+        /// <summary>发一次请求，并把响应里的 Set-Cookie 合并进 。</summary>
         private static OpenSslTls.Response OpenStuck(string host, string pathAndQuery,
             IDictionary<string, string> headers, IDictionary<string, string> jar)
         {
@@ -283,7 +249,7 @@ namespace GeZi.Providers.Shared
             return m.Success ? m.Groups[1].Value : null;
         }
 
-        /// <summary>头像字段实测叫 <c>avatarUri</c>，顺带兼容几个常见别名。</summary>
+        /// <summary>头像字段实测叫 avatarUri，顺带兼容几个常见别名。</summary>
         private static string PickAvatar(string body)
         {
             foreach (var k in new[] { "avatarUri", "avatar", "avatarUrl", "avatar_url" })

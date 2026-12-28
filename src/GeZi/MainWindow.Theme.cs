@@ -1,19 +1,6 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 // ---- 本文件是 MainWindow 的 partial 之一（代码规范化拆分，2026-10-24） ----
-// 成员按功能归组，全部成员声明在同一 partial 类里，作用域与拆分前完全一致。
-// 职责：主题与配色切换
 
 using System;
 using System.Collections.Generic;
@@ -62,21 +49,7 @@ namespace GeZi
     public partial class MainWindow : Window
     {
 
-        /// <summary>
-        /// 主题切换 = 「双快照 + 圆形揭示」。
-        /// 旧实现（已废弃）：动画期间只放大一个**纯色圆**，底层 UI 一直是旧主题 ——
-        /// 用户看到的只是"一块颜色在放大"，而不是新界面被揭开。
-        /// 新实现（Material You 的做法）：
-        ///   ① 切换前先抓一张**旧 UI 快照**；
-        ///   ② 立刻换肤 + UpdateLayout，再抓一张**新 UI 快照**；
-        ///   ③ 覆盖层叠两张图：底 = 旧快照，上 = 新快照（EllipseGeometry 裁剪）；
-        ///   ④ 动画只改裁剪圆半径，从点击点向外扩展 ——
-        ///      每一帧露出来的都是**已经完成切换的新 UI**。
-        /// ⚠️ ①②③ 全在同一个 UI 线程消息里同步执行（中间没有 await），
-        ///    WPF 不会渲染中间态，用户看不到"直接跳变"。
-        /// ⚠️ 换肤后的收尾（存配置 / 日志 / 提示文案）放在动画 Completed 里，
-        ///    避免磁盘 I/O 卡住动画启动。
-        /// </summary>
+        /// <summary>主题切换 = 「双快照 + 圆形揭示」。</summary>
         private void PlayThemeReveal(FrameworkElement origin, AppTheme want, Action afterApply)
         {
             var rootEl = RootBorder as FrameworkElement;
@@ -111,8 +84,6 @@ namespace GeZi
             rootEl.UpdateLayout();
 
             // ③ 真实界面加圆形 Clip（半径 0 → 圆外立刻露出旧图）
-            // ⚠️ 用 Clip 而不是"覆盖层 + 双图"：真实 UI 一直在渲染，
-            //    分段控件的滑块动画可以继续滑，不会被快照冻在旧位置。
             var clip = new EllipseGeometry(center, 0, 0);
             rootEl.Clip = clip;
 
@@ -135,19 +106,15 @@ namespace GeZi
         }
 
 
-        /// <summary>
-        /// 设置页「个性化」三选一切换。走独立处理器而不是 <see cref="OnSettingChanged"/>，
-        /// 因为换主题**不需要**重建调度器 / 重读所有设置项 —— 那会顺带触发一串
-        /// 无关的副作用（比如重建下载调度器会打断在途任务）。
-        /// </summary>
-        private void OnThemeChanged(object sender, RoutedEventArgs e)
+        /// <summary>设置页「个性化」三选一切换。</summary>
+        internal void OnThemeChanged(object sender, RoutedEventArgs e)
         {
             // 加载配置回填控件时也会触发 Checked，必须挡掉（否则会把 System 又写回成具体值）
             if (_applyingSettings) return;
 
             AppTheme want;
-            if (ThemeDarkRadio.IsChecked == true) want = AppTheme.Dark;
-            else if (ThemeSystemRadio.IsChecked == true) want = AppTheme.System;
+            if (_settingsPage.ThemeDarkRadio.IsChecked == true) want = AppTheme.Dark;
+            else if (_settingsPage.ThemeSystemRadio.IsChecked == true) want = AppTheme.System;
             else want = AppTheme.Light;
 
             try
@@ -178,9 +145,6 @@ namespace GeZi
                 }
 
                 // 2026-10-18 用户又反馈「切换时整个界面特别模糊」→ 旧快照改回全分辨率
-                // （0.6 倍快照铺满全窗必然糊）。现在唯一的前置耗时是抓旧图（全分辨率 ≈ 100ms）；
-                // 抓完立刻换肤 + 上圆形 Clip，滑块与扩散**同时进行** ——
-                // Clip 方案下真实 UI 一直在渲染，滑块不会被冻住。
                 PlayThemeReveal(sender as FrameworkElement, want, persist);
             }
             catch (Exception ex)
@@ -197,9 +161,9 @@ namespace GeZi
             {
                 switch (_settings.Theme)
                 {
-                    case AppTheme.Dark: ThemeDarkRadio.IsChecked = true; break;
-                    case AppTheme.Light: ThemeLightRadio.IsChecked = true; break;
-                    default: ThemeSystemRadio.IsChecked = true; break;
+                    case AppTheme.Dark: _settingsPage.ThemeDarkRadio.IsChecked = true; break;
+                    case AppTheme.Light: _settingsPage.ThemeLightRadio.IsChecked = true; break;
+                    default: _settingsPage.ThemeSystemRadio.IsChecked = true; break;
                 }
                 UpdateThemeHint();
             }
@@ -210,36 +174,26 @@ namespace GeZi
         }
 
 
-        /// <summary>
-        /// 说明行的文案随选择变化：
-        /// 选「跟随系统」时要讲清"系统是深色/浅色"以及"改系统会自动跟"，
-        /// 否则用户会疑惑"我明明选了跟随系统，现在到底是哪个"。
-        /// </summary>
+        /// <summary>说明行的文案随选择变化： 选「跟随系统」时要讲清"系统是深色/浅色"以及"改系统会自动跟"， 否则用户会疑惑"我明明选了跟随系统，现在到底是哪个"。</summary>
         private void UpdateThemeHint()
         {
             try
             {
-                if (ThemeHintText == null) return;
+                if (_settingsPage.ThemeHintText == null) return;
 
-                if (ThemeSystemRadio.IsChecked == true)
+                if (_settingsPage.ThemeSystemRadio.IsChecked == true)
                 {
                     // 🚨 2026-11-04 用户要求：文案必须**短到一行**。
-                    //   原因不是"嫌长"，而是**布局**：
-                    //   设置页两列各自堆叠，右列高度 = 存储 + 外观 + 播放器。
-                    //   原来这句约 30 字符，在 MaxWidth=300 下折成 **2 行**，
-                    //   而深色/浅色那两句 19 字符只有 **1 行** ——
-                    //   于是「切换主题 → 外观卡高度变 20px → 右列底部跟着上下跳」，
-                    //   用户截图里「第一张右边超出、第二张左边超出」就是这么来的。
-                    //   ⇒ 文案必须和另外两句一样是单行，卡片高度才恒定。
-                    ThemeHintText.Text = "跟随系统自动切换";
+                    // ⇒ 文案必须和另外两句一样是单行，卡片高度才恒定。
+                    _settingsPage.ThemeHintText.Text = "跟随系统自动切换";
                 }
-                else if (ThemeDarkRadio.IsChecked == true)
+                else if (_settingsPage.ThemeDarkRadio.IsChecked == true)
                 {
-                    ThemeHintText.Text = "始终使用深色界面，不受系统设置影响。";
+                    _settingsPage.ThemeHintText.Text = "始终使用深色界面，不受系统设置影响。";
                 }
                 else
                 {
-                    ThemeHintText.Text = "始终使用浅色界面，不受系统设置影响。";
+                    _settingsPage.ThemeHintText.Text = "始终使用浅色界面，不受系统设置影响。";
                 }
             }
             catch
@@ -257,13 +211,7 @@ namespace GeZi
         }
 
 
-        /// <summary>
-        /// 主题切换后重画托盘图标（2026-10-04 新增）。
-        /// 订阅在 <see cref="InitTray"/> 里（此时 _tray 才存在），退出时在
-        /// <see cref="ExitApp"/> 前面的 Dispose 路径里已经 Dispatcher 掉了 —— 但为了
-        /// 不留悬挂引用，OnExit 之前若窗口已关，事件仍持有 this；这里用弱式保护：
-        /// 回调里先看 `_exiting`，退出中直接忽略。
-        /// </summary>
+        /// <summary>主题切换后重画托盘图标（2026-10-04 新增）。</summary>
         private void OnThemeChangedRedrawTray(bool isDark)
         {
             try

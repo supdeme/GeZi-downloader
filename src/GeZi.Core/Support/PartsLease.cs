@@ -1,18 +1,4 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-//
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-//
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Diagnostics;
@@ -25,18 +11,7 @@ using GeZi.Core.Support;
 
 namespace GeZi.Core.Support
 {
-    /// <summary>
-    /// 分片目录租约。让清扫器区分“正在用/暂停中”与“真孤儿”。
-    /// <para>
-    /// 只看文件 mtime 有一个致命问题：暂停的任务不再写分片，mtime 很快变旧，
-    /// 清扫器就会把用户还想续传的断点删掉。租约文件在任务开始时写入，
-    /// 运行期间由进度上报线程持续刷新心跳；清扫器看到未过期的租约就整目录跳过。
-    /// </para>
-    /// <para>
-    /// 租约不是安全边界，只是本地状态提示；写不进去时下载仍然继续，
-    /// 清扫器只是退回到按 mtime 判断（可能误删），所以这里不抛异常。
-    /// </para>
-    /// </summary>
+    /// <summary>分片目录租约。让清扫器区分“正在用/暂停中”与“真孤儿”。</summary>
     public static class PartsLease
     {
         public const string FileName = ".lease";
@@ -57,10 +32,7 @@ namespace GeZi.Core.Support
             Pinned = 2,
         }
 
-        /// <summary>
-        /// 写入/刷新租约（心跳）。任务开始与运行期间定期调用。
-        /// <paramref name="state"/> 只影响诊断语义，不影响保护期。
-        /// </summary>
+        /// <summary>写入/刷新租约（心跳）。</summary>
         public static void Touch(string partsDir, State state = State.Active)
         {
             try
@@ -82,10 +54,7 @@ namespace GeZi.Core.Support
             }
         }
 
-        /// <summary>
-        /// 目录是否仍在租约保护期内。读不到/格式不对时保守返回 true，
-        /// 宁可少清一个目录，也不要误删用户断点。
-        /// </summary>
+        /// <summary>目录是否仍在租约保护期内。</summary>
         public static bool IsProtected(string partsDir, DateTime utcNow)
         {
             try
@@ -157,7 +126,7 @@ namespace GeZi.Core.Support
             }
         }
 
-        /// <summary>读取租约状态；解析失败返回 null。供诊断/日志使用。</summary>
+        /// <summary>读取租约状态；解析失败返回 null。</summary>
         public static State? ReadState(string partsDir)
         {
             try

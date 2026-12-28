@@ -28,46 +28,26 @@ public class RequestConfiguration
         UserAgent = $"GeZi/{Assembly.GetExecutingAssembly().GetName().Version.ToString(3)}";
     }
 
-    /// <summary>
-    ///     A <see cref="string" /> containing the value of the HTTP Accept header. The default value of this property is null.
-    ///     Note: For additional information see section 14.1 of IETF RFC 2616 - HTTP/1.1.
-    /// </summary>
+    /// <summary>A containing the value of the HTTP Accept header. The default value of this property is null. Note: For addit…</summary>
     public string Accept { get; set; }
 
-    /// <summary>
-    ///     Set <see cref="System.Net.HttpWebRequest.AllowAutoRedirect" /> to true to allow the current request to
-    ///     automatically
-    ///     follow HTTP redirection headers to the new location of a resource. Default value is true.
-    ///     The maximum number of redirections to follow is set by the
-    ///     <see cref="System.Net.HttpWebRequest.MaximumAutomaticRedirections" /> property.
-    /// </summary>
+    /// <summary>Set to true to allow the current request to automatically follow HTTP redirection headers to the new location…</summary>
     public bool AllowAutoRedirect { get; set; }
 
-    /// <summary>
-    ///     Gets or sets values indicating the level of authentication and impersonation used for this request.
-    /// </summary>
+    /// <summary>Gets or sets values indicating the level of authentication and impersonation used for this request.</summary>
     public AuthenticationLevel AuthenticationLevel { get; set; }
 
-    /// <summary>
-    ///     A <see cref="DecompressionMethods" /> object that indicates the type of decompression that is used.
-    ///     Default value is None;
-    /// </summary>
+    /// <summary>A object that indicates the type of decompression that is used. Default value is None;</summary>
     /// <exception cref="InvalidOperationException">The object's current state does not allow this property to be set.</exception>
     public DecompressionMethods AutomaticDecompression { get; set; }
 
-    /// <summary>
-    ///     Gets or sets the cache policy for this request.
-    /// </summary>
+    /// <summary>Gets or sets the cache policy for this request.</summary>
     public RequestCachePolicy CachePolicy { get; set; }
 
-    /// <summary>
-    ///     When overridden in a descendant class, gets or sets the name of the connection group for the request.
-    /// </summary>
+    /// <summary>When overridden in a descendant class, gets or sets the name of the connection group for the request.</summary>
     public string ConnectionGroupName { get; set; }
 
-    /// <summary>
-    ///     The <see cref="X509CertificateCollection" /> that contains the security certificates associated with this request.
-    /// </summary>
+    /// <summary>The that contains the security certificates associated with this request.</summary>
     /// <remarks>
     ///     The Framework caches SSL sessions as they are created and attempts to reuse a cached session for a new request, if
     ///     possible.
@@ -80,23 +60,13 @@ public class RequestConfiguration
     /// <exception cref="ArgumentNullException">The value specified for a set operation is null.</exception>
     public X509CertificateCollection ClientCertificates { get; set; }
 
-    /// <summary>
-    ///     The ContentType property contains the media type of the request.
-    ///     Values assigned to the ContentType property replace any existing contents
-    ///     when the request sends the Content-type HTTP header.
-    ///     The default value is null.
-    /// </summary>
+    /// <summary>The ContentType property contains the media type of the request. Values assigned to the ContentType property …</summary>
     public string ContentType { get; set; }
 
-    /// <summary>
-    ///     Gets or sets the cookies associated with the request.
-    /// </summary>
+    /// <summary>Gets or sets the cookies associated with the request.</summary>
     public CookieContainer CookieContainer { get; set; }
 
-    /// <summary>
-    ///     A <see cref="ICredentials" /> object containing the authentication
-    ///     credentials associated with the current instance. The default is null.
-    /// </summary>
+    /// <summary>A object containing the authentication credentials associated with the current instance. The default is null.</summary>
     /// <remarks>
     ///     The <seealso cref="System.Net.HttpWebRequest.Credentials" /> property contains authentication
     ///     information to identify the client making the request. The <see cref="System.Net.HttpWebRequest.Credentials" />
@@ -108,55 +78,25 @@ public class RequestConfiguration
     /// </remarks>
     public ICredentials Credentials { get; set; }
 
-    /// <summary>
-    ///     A <see cref="string" /> that contains the contents of the HTTP Expect header. The default value is null.
-    ///     <exception cref="ArgumentException">
-    ///         The value specified for a set operation is "100-continue". This value is case insensitive.
-    ///     </exception>
-    /// </summary>
+    /// <summary>A that contains the contents of the HTTP Expect header. The default value is null. The value specified for a …</summary>
     public string Expect { get; set; }
 
-    /// <summary>
-    ///     When overridden in a descendant class, gets or sets the collection of
-    ///     header name/value pairs associated with the request.
-    /// </summary>
+    /// <summary>When overridden in a descendant class, gets or sets the collection of header name/value pairs associated with…</summary>
     public WebHeaderCollection Headers { get; set; }
 
-    /// <summary>
-    ///     A <see cref="System.DateTime" /> that contains the contents of the HTTP If-Modified-Since header.
-    ///     The default value is the current date and time of the system.
-    ///     <remarks>
-    ///         Note: For additional information see section 14.25 of IETF RFC 2616 - HTTP/1.1.
-    ///     </remarks>
-    /// </summary>
+    /// <summary>A that contains the contents of the HTTP If-Modified-Since header. The default value is the current date and …</summary>
     public DateTime? IfModifiedSince { get; set; }
 
-    /// <summary>
-    ///     Gets or sets the impersonation level for the current request.
-    /// </summary>
+    /// <summary>Gets or sets the impersonation level for the current request.</summary>
     public TokenImpersonationLevel ImpersonationLevel { get; set; }
 
-    /// <summary>
-    ///     An application uses <see cref="System.Net.HttpWebRequest.KeepAlive" /> to
-    ///     indicate a preference for persistent connections. When this property is true,
-    ///     the application makes persistent connections to the servers that support them.
-    /// </summary>
+    /// <summary>An application uses to indicate a preference for persistent connections. When this property is true, the appl…</summary>
     public bool KeepAlive { get; set; }
 
-    /// <summary>
-    ///     A <see cref="Int32" /> value that indicates the maximum number of redirection responses that the current instance
-    ///     will follow.
-    ///     The default value is implementation-specific.
-    ///     <exception cref="ArgumentException">
-    ///         The value specified for a set operation is less than or equal to zero.
-    ///     </exception>
-    /// </summary>
+    /// <summary>A value that indicates the maximum number of redirection responses that the current instance will follow. The…</summary>
     public int MaximumAutomaticRedirections { get; set; }
 
-    /// <summary>
-    ///     A <see cref="string" /> that identifies the media type of the current request.
-    ///     The default value is null.
-    /// </summary>
+    /// <summary>A that identifies the media type of the current request. The default value is null.</summary>
     /// <remarks>
     ///     The value of this property affects the <seealso cref="System.Net.HttpWebResponse.CharacterSet" /> property.
     ///     When this property is set in the current instance,
@@ -164,43 +104,19 @@ public class RequestConfiguration
     ///     character sets returned in the response HTTP Content-type header.
     /// </remarks>
     public string MediaType { get; set; }
-    /// <summary>
-    ///     An application uses this property to indicate a preference for pipelined connections.
-    ///     If <see cref="System.Net.HttpWebRequest.Pipelined" /> is true ,
-    ///     an application makes pipelined connections to servers that support them. The default is true.
-    ///     Pipelined connections are made only when the <seealso cref="System.Net.HttpWebRequest.KeepAlive" /> property is
-    ///     true.
-    /// </summary>
+    /// <summary>An application uses this property to indicate a preference for pipelined connections. If is true , an applica…</summary>
     public bool Pipelined { get; set; }
 
-    /// <summary>
-    ///     Gets or sets a Boolean value that indicates whether to send HTTP preauthentication header
-    ///     information with current instance without waiting for an authentication challenge
-    ///     from the requested resource.
-    ///     true to send a HTTP WWW-authenticate header with the current instance
-    ///     without waiting for an authentication challenge from the requested resource;
-    ///     otherwise, false . The default is false .
-    /// </summary>
+    /// <summary>Gets or sets a Boolean value that indicates whether to send HTTP preauthentication header information with cu…</summary>
     public bool PreAuthenticate { get; set; }
 
-    /// <summary>
-    ///     A <see cref="System.Version" /> that represents the HTTP version to use for the request.
-    ///     The default is <see cref="System.Net.HttpVersion.Version10" />.
-    ///     The <seealso cref="System.Net.HttpWebRequest" /> class supports only versions 1.0 and 1.1 of HTTP.
-    ///     Setting <see cref="System.Net.HttpWebRequest.ProtocolVersion" /> to a different version
-    ///     causes a ArgumentException exception to be thrown.
-    /// </summary>
+    /// <summary>A that represents the HTTP version to use for the request. The default is . The class supports only versions …</summary>
     /// <exception cref="ArgumentException">
     ///     The HTTP version is set to a value other than 1.0 or 1.1.
     /// </exception>
     public Version ProtocolVersion { get; set; }
 
-    /// <summary>
-    ///     The <see cref="System.Net.HttpWebRequest.Proxy" /> property identifies
-    ///     the WebProxy instance to use to communicate with the destination server.
-    ///     To specify that no proxy should be used, set the <see cref="System.Net.HttpWebRequest" />.
-    ///     Default value is null.
-    /// </summary>
+    /// <summary>The property identifies the WebProxy instance to use to communicate with the destination server. To specify t…</summary>
     /// <exception cref="ArgumentNullException">A set operation was requested and the specified value was null .</exception>
     /// <exception cref="InvalidOperationException">
     ///     A set operation was requested but data has already been sent to the request
@@ -209,20 +125,10 @@ public class RequestConfiguration
     /// <exception cref="System.Security.SecurityException">The caller does not have permission for the requested operation.</exception>
     public IWebProxy Proxy { get; set; }
 
-    /// <summary>
-    ///     A <see cref="string" /> containing the value of the HTTP Referer header. The default value is null.
-    ///     Note: For additional information see section 14.36 of IETF RFC 2616 - HTTP/1.1.
-    /// </summary>
+    /// <summary>A containing the value of the HTTP Referer header. The default value is null. Note: For additional informatio…</summary>
     public string Referer { get; set; }
 
-    /// <summary>
-    ///     When System.Net.HttpWebRequest.SendChunked is true , the request sends data to the destination in segments.
-    ///     The destination server is required to support receiving chunked data. The default value is false.
-    ///     Set this property to true only if the server specified by the System.Net.HttpWebRequest.
-    ///     Address property of the current instance accepts chunked data (i.e. is HTTP/1.1 or greater in compliance).
-    ///     If the server does not accept chunked data, buffer all data to be written and send a HTTP Content-Length header
-    ///     with the buffered data.
-    /// </summary>
+    /// <summary>When System.Net.HttpWebRequest.SendChunked is true , the request sends data to the destination in segments. T…</summary>
     /// <exception cref="InvalidOperationException">
     ///     A set operation was requested but data has already been written to the
     ///     request data stream.
@@ -231,14 +137,7 @@ public class RequestConfiguration
 
     public int Timeout { get; set; }
 
-    /// <summary>
-    ///     A String that contains the value of the HTTP Transfer-encoding header. The default value is null.
-    ///     Clearing <see cref="System.Net.HttpWebRequest.TransferEncoding" /> by setting it to null has no effect
-    ///     on the value of <see cref="System.Net.HttpWebRequest.SendChunked" />.
-    ///     Values assigned to the <see cref="System.Net.HttpWebRequest.TransferEncoding" /> property replace any existing
-    ///     contents.
-    ///     For additional information see section 14.41 of IETF RFC 2616 - HTTP/1.1.
-    /// </summary>
+    /// <summary>A String that contains the value of the HTTP Transfer-encoding header. The default value is null. Clearing by…</summary>
     /// <exception cref="InvalidOperationException">
     ///     <see cref="System.Net.HttpWebRequest.TransferEncoding" /> is set when
     ///     <see cref="System.Net.HttpWebRequest.SendChunked" /> is false.
@@ -249,20 +148,10 @@ public class RequestConfiguration
     /// </exception>
     public string TransferEncoding { get; set; }
 
-    /// <summary>
-    ///     true if the default credentials are used; otherwise, false. The default value is false.
-    ///     Set this property to true when requests made by this <see cref="HttpWebRequest" /> object should,
-    ///     if requested by the server, be authenticated using the credentials of the currently logged on user.
-    ///     For client applications, this is the desired behavior in most scenarios. For middle-tier applications,
-    ///     such as ASP.NET applications, instead of using this property, you would typically
-    ///     set the <c>Credentials</c> property to the credentials of the client on whose behalf the request is made.
-    /// </summary>
+    /// <summary>true if the default credentials are used; otherwise, false. The default value is false. Set this property to …</summary>
     /// <exception cref="InvalidOperationException">You attempted to set this property after the request was sent.</exception>
     public bool UseDefaultCredentials { get; set; }
 
-    /// <summary>
-    ///     A <see cref="string" /> containing the value of the HTTP User-agent header.
-    ///     The default value is "<seealso cref="Downloader" />/{<seealso cref="Version" />}".
-    /// </summary>
+    /// <summary>A containing the value of the HTTP User-agent header. The default value is "/{}".</summary>
     public string UserAgent { get; set; }
 }

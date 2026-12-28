@@ -1,15 +1,4 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Collections.Generic;
@@ -20,38 +9,10 @@ using GeZi.Core.Support;
 
 namespace GeZi.Services
 {
-    /// <summary>
-    /// 分片残留清扫器：删除各分片目录里「超过 N 天未被触碰」的孤儿分片。
-    /// <para></para>
-    /// <para>
-    /// 用户中途取消、换分片目录、或程序被强杀时，分片文件会留在磁盘上。
-    /// 没有清扫机制的话，这些残留**只增不减** —— 用户会明显感到"磁盘越用越少"，
-    /// 却找不到是谁占的（分片目录默认还是隐藏的）。Python Flet 版靠启动时的一次
-    /// 后台清扫解决这个问题，C# 版此前没有对应实现。
-    /// </para>
-    /// <para></para>
-    /// <para>
-    /// 正在下载的分片，其 mtime 会被持续刷新，所以**永远不会**被误删；
-    /// 只有"早已放弃"的分片（超过阈值没被碰过）才会被回收。这正是我们要的语义。
-    /// </para>
-    /// <para></para>
-    /// <para>
-    /// 中断/暂停超过 <see cref="DefaultMaxAgeDays"/> 天的下载，其分片会在下次启动时
-    /// 被清掉，该任务将**无法续传**（需从 0 重下）。这是"自动回收磁盘"与
-    /// "无限期保留断点"之间必须做的取舍；阈值取得足够大就不会误伤正常使用。
-    /// </para>
-    /// <para></para>
-    /// <para>
-    /// 清扫在**独立后台线程**执行，且每删一个文件都容忍
-    /// <see cref="IOException"/> / <see cref="UnauthorizedAccessException"/>
-    /// （文件正被下载器占用、权限不足等）—— 删不掉就跳过，绝不因此影响下载。
-    /// </para>
-    /// </summary>
+    /// <summary>分片残留清扫器：删除各分片目录里「超过 N 天未被触碰」的孤儿分片。</summary>
     public static class PartsSweeper
     {
-        /// <summary>
-        /// 默认「多久没被触碰就算孤儿」的天数。与 Python Flet 版保持一致（1 天）。
-        /// </summary>
+        /// <summary>默认「多久没被触碰就算孤儿」的天数。</summary>
         public const int DefaultMaxAgeDays = 1;
 
         /// <summary>清扫结果，用于写日志。</summary>
@@ -71,21 +32,10 @@ namespace GeZi.Services
             public bool AnythingDone => Removed > 0;
         }
 
-        /// <summary>
-        /// 清扫给定的全部分片根目录（含历史目录）。
-        /// <para>
-        /// <paramref name="partsRoots"/> 应传入"当前生效 + 历史上用过的"全部根目录
-        /// （界面层用 <c>AllPartsRoots()</c> 得到）；只传当前的那个会漏掉旧目录里的残留。
-        /// 传 <c>null</c> 或空集合时，额外清扫一遍**默认位置**（目标文件同级的
-        /// <c>*.qparts</c> 目录）—— 那是用户从没设过自定义根目录时的实际落盘点。
-        /// </para>
-        /// </summary>
+        /// <summary>清扫给定的全部分片根目录（含历史目录）。</summary>
         /// <param name="partsRoots">分片根目录集合；可为 null。</param>
         /// <param name="maxAgeDays">超过多少天没被触碰即视为孤儿；&lt;=0 时用默认值。</param>
-        /// <param name="shouldStop">
-        /// 可选的取消回调：返回 true 表示外部要求中止（如程序正在退出）。
-        /// 每处理一个目录检查一次，便于快速退出。
-        /// </param>
+        /// <param name="shouldStop">可选的取消回调：返回 true 表示外部要求中止（如程序正在退出）。</param>
         public static SweepResult Sweep(IEnumerable<string> partsRoots, int maxAgeDays,
             Func<bool> shouldStop = null)
         {
@@ -106,10 +56,7 @@ namespace GeZi.Services
             return result;
         }
 
-        /// <summary>
-        /// 清扫默认落盘位置：下载目录下的 <c>*.qparts</c>（以及对应的 <c>*.qmeta</c>）。
-        /// 这些目录不在用户配置的 partsRoots 里，旧版清扫器永远看不到。
-        /// </summary>
+        /// <summary>清扫默认落盘位置：下载目录下的 *.qparts（以及对应的 *.qmeta）。</summary>
         public static SweepResult SweepDefault(IEnumerable<string> downloadRoots, int maxAgeDays,
             Func<bool> shouldStop = null)
         {
@@ -149,9 +96,6 @@ namespace GeZi.Services
                     SweepOneDir(dir, cutoff, ref result);
 
                     // 🚨 2026-10-28：先确认分片真的清干净了，再动 .qmeta。
-                    // 顺序反了会造出最坏的一种残留：分片还在（几 GB）、记账没了 ——
-                    // 下次续传引擎看不到 .qmeta 会把盘上分片当成「不可信」全部截断成 0 字节
-                    // （Legacy/SegmentedDownloader.Run.cs:241-251），等于静默销毁用户已下的进度。
                     if (StillHasParts(dir))
                     {
                         result.Skipped++;
@@ -192,12 +136,7 @@ namespace GeZi.Services
             return result;
         }
 
-        /// <summary>
-        /// 枚举需要清扫的目录 —— 先给每个根目录本身，再给它下面一层子目录
-        /// （分片根目录下的结构是 <c>{root}\{slug}_{hash}\parts\</c>，真正的分片在更深处）。
-        /// 同时兜底扫一遍"目标文件同级"的默认分片目录无法枚举（那需要目标路径），
-        /// 所以这里只处理用户显式配置过的根目录。
-        /// </summary>
+        /// <summary>枚举需要清扫的目录 —— 先给每个根目录本身，再给它下面一层子目录 （分片根目录下的结构是 {root}\{slug}_{hash}\parts\，真正的分片在更深处）。</summary>
         private static IEnumerable<string> EnumerateTargetDirs(IEnumerable<string> partsRoots)
         {
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -228,10 +167,7 @@ namespace GeZi.Services
             }
         }
 
-        /// <summary>
-        /// 目录里是否还留着分片文件（不含 <c>.lease</c> 租约与临时文件）。
-        /// 用来决定「能不能安全删掉旁边的 .qmeta」。
-        /// </summary>
+        /// <summary>目录里是否还留着分片文件（不含 .lease 租约与临时文件）。</summary>
         private static bool StillHasParts(string dir)
         {
             string[] names;
@@ -293,21 +229,7 @@ namespace GeZi.Services
             }
         }
 
-        /// <summary>
-        /// 是不是分片文件。判据只认这四种：<c>.partmeta</c>、<c>.qmeta</c>（续传元数据）、
-        /// <c>meta.json</c>（自定义根目录下）、以及引擎真实的片名 <c>p000000</c>。
-        /// <para>
-        /// ⚠️ 曾经还有一条「文件名含 <c>.part</c>」的模糊判据（照抄 Python 版），
-        /// 2026-11-14 已删除：它会误删 WinRAR 分卷 <c>xxx.part01.rar</c>（issue #14）。
-        /// </para>
-        /// <para>
-        /// 🚨 2026-10-28 补：真实分片文件名是 <c>p000000</c> / <c>p000001</c> …（见
-        /// <c>Legacy/SegmentedDownloader.Split.cs:361-362</c>），
-        /// 原来的判据一个都不认识 ⇒ 清扫器永远删不掉分片，
-        /// 但同一轮却会把 <c>.qmeta</c> 删掉（<c>SweepDefault</c>），
-        /// 结果是「几 GB 分片留在盘上 + 记账没了」：磁盘只增不减，日志还谎报「回收了 N 个过期分片」。
-        /// </para>
-        /// </summary>
+        /// <summary>是不是分片文件。判据只认这四种：.partmeta、.qmeta（续传元数据）、 meta.json（自定义根目录下）、以及引擎真实的片名 p000000。</summary>
         private static bool IsPartFile(string fullPath)
         {
             string name = Path.GetFileName(fullPath);
@@ -318,18 +240,13 @@ namespace GeZi.Services
             if (name.Equals("meta.json", StringComparison.OrdinalIgnoreCase)) return true;
 
             // 🚨🚨 2026-11-14 修 issue #14：这里原本还有一句
-            //     if (name.IndexOf(".part", StringComparison.OrdinalIgnoreCase) >= 0) return true;
-            // 它把 WinRAR 的分卷压缩包（xxx.part01.rar / xxx.part02.rar …）当成自己的分片，
-            // 于是「清扫过期分片」会把用户的分卷包删掉（超过 DefaultMaxAgeDays 天就无差别删除）。
-            // 引擎自己的分片/元数据命名是固定的 p000000 与 .partmeta/.qmeta/meta.json，
-            // 根本不需要靠「名字里含 .part」这种模糊判据 —— 已删除，别再按这个思路加回来。
 
             // 真实分片：p + 6 位数字（引擎按片序号命名，见 Split.cs 的 PartsPathOf）。
             if (IsPartSegmentName(name)) return true;
             return false;
         }
 
-        /// <summary>是否是引擎的分片文件（<c>p000000</c> 形式：p + 6 位十进制）。</summary>
+        /// <summary>是否是引擎的分片文件（p000000 形式：p + 6 位十进制）。</summary>
         private static bool IsPartSegmentName(string name)
         {
             if (name.Length != 7) return false;

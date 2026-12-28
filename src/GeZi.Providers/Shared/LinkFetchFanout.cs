@@ -1,18 +1,4 @@
 // GeZi —— 多网盘下载器 (WPF/net48)
-// Copyright (C) 2026  GeZi Contributors
-//
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-//
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Collections.Generic;
@@ -22,30 +8,7 @@ using GeZi.Core.Api;
 
 namespace GeZi.Providers.Shared
 {
-    /// <summary>
-    /// 「一批文件逐个取直链」的有限并发执行器。
-    ///
-    /// <para>
-    /// 🚨 2026-12-04（优化）：阿里与迅雷的 <c>GetOwnDownloadLinksAsync</c> 原来都是
-    /// <c>foreach + await</c> 串行 —— 20 个文件就是 20 次 RTT，最坏几十秒，
-    /// 而夸克/UC 同一批只发一个请求。这两家**没有**批量取直链的接口
-    /// （<c>get_download_url</c> / <c>files/{id}</c> 都只收一个文件 id），
-    /// 所以能做的只有并发化，不能合并成一个请求 —— 这一点必须写清楚，
-    /// 否则后来人会以为「再优化一次就能变成 1 个请求」。
-    /// </para>
-    ///
-    /// <para>
-    /// 并发度取 <see cref="DefaultConcurrency"/> = 4：串行 20 个 ≈ 4 秒、4 路 ≈ 1 秒，
-    /// 而 4 路对「单 IP 有风控」的这两家仍属保守（真正拉数据时的并发是几十路，
-    /// 取链只是短请求）。别调大：这两家一旦判定异常，惩罚是整段时间的全局限流。
-    /// </para>
-    ///
-    /// <para>
-    /// 顺带修掉一个更严重的问题：原来**一个文件失败整批作废** ——
-    /// <c>PostJsonAsync</c> 一抛，foreach 就中断，20 个文件一个直链都拿不到。
-    /// 现在每个文件独立 <c>try</c>，失败只记进 <c>onError</c>，其余照常返回。
-    /// </para>
-    /// </summary>
+    /// <summary>「一批文件逐个取直链」的有限并发执行器。</summary>
     internal static class LinkFetchFanout
     {
         /// <summary>默认并发路数（理由见类型注释，勿随意调大）。</summary>
@@ -54,10 +17,7 @@ namespace GeZi.Providers.Shared
         /// <summary>上限：无论调用方传多少，都不超过它。</summary>
         public const int MaxConcurrency = 8;
 
-        /// <summary>
-        /// 逐个取，最多 <paramref name="concurrency"/> 路并行。
-        /// 返回**按输入顺序**排列的成功结果（失败项跳过），一个失败不影响其余。
-        /// </summary>
+        /// <summary>逐个取，最多 路并行。 返回**按输入顺序**排列的成功结果（失败项跳过），一个失败不影响其余。</summary>
         public static async Task<List<T>> RunAsync<T>(
             IList<PanFileEntry> files,
             Func<PanFileEntry, Task<T>> fetch,
@@ -90,8 +50,6 @@ namespace GeZi.Providers.Shared
             finally
             {
                 // 故意不 Dispose 信号量：取消/异常时可能还有任务在 finally 里 Release，
-                // 提前 Dispose 会让它们抛 ObjectDisposedException，把真正的取消原因盖掉。
-                // SemaphoreSlim 不持有内核句柄时不需要释放。
             }
 
             for (int i = 0; i < slots.Length; i++)

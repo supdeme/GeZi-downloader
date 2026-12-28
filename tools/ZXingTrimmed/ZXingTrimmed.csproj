@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <OutputType>Library</OutputType>
+    <AssemblyName>ZXing</AssemblyName>
+    <RootNamespace>ZXing</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <AssemblyVersion>0.16.11.0</AssemblyVersion>
+    <FileVersion>0.16.11.0</FileVersion>
+    <Product>ZXing.Net (trimmed)</Product>
+    <AssemblyTitle>ZXing.Net — QR decode only</AssemblyTitle>
+    <Company>The ZXing Authors</Company>
+    <Copyright>Apache License 2.0</Copyright>
+    <Deterministic>true</Deterministic>
+    <NoWarn>$(NoWarn);CS1591;CS0618</NoWarn>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="src/**/*.cs" />
+    <Compile Remove="src/**/*.Silverlight.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Drawing" />
+  </ItemGroup>
+
+</Project>

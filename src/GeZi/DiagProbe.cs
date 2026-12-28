@@ -1,18 +1,4 @@
 // GeZi —— 多网盘下载器 (WPF/net48)
-// Copyright (C) 2026  GeZi Contributors
-//
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-//
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Collections.Generic;
@@ -23,32 +9,7 @@ using System.Windows.Threading;
 
 namespace GeZi
 {
-    /// <summary>
-    /// 现场诊断探针：把「用户报卡了」翻译成「谁卡了、卡多久、当时内存多少」。
-    ///
-    /// <para>
-    /// 🚨 为什么要有它（2026-12-04）：用户三个反馈（卡死但下载在跑、开软件后网络卡顿、
-    /// 内存过高）全都是**现象**，而现有日志只记「做了什么」，不记「花了多久、界面是否还在跑」。
-    /// 于是每次排查都要靠猜：是 UI 线程被同步 IO 拖住？是 GC 在压实 LOH？还是网络在排队？
-    /// 这个类补三件事：
-    /// </para>
-    /// <list type="number">
-    /// <item><b>卡顿证据</b>：后台线程按 <see cref="ProbeTimeoutMs"/> 往 UI 线程扔一个空操作，
-    ///       扔不进去就说明界面没在泵消息。持续超过 <see cref="LagThresholdMs"/> 记一条
-    ///       <c>[卡顿]</c>，恢复时再记一条共卡多久 —— 不用用户盯着秒表。</item>
-    /// <item><b>慢操作归因</b>：<see cref="Measure(string, Action)"/> 包住已知的 UI 热点
-    ///       （同步待续列表、整份 state.json 落盘…），超过 <see cref="SlowOpThresholdMs"/>
-    ///       记一条 <c>[慢操作]</c> 并进入最近慢操作环形缓冲；卡顿报告会把它们一并带出来，
-    ///       直接指向「卡在哪一行」。</item>
-    /// <item><b>资源曲线</b>：每 <see cref="SampleIntervalMs"/> 记一行 <c>[资源]</c>
-    ///       （工作集/私有/托管堆/累计分配/句柄/线程/GC 次数）。内存是不是一直涨、
-    ///       涨的是托管堆还是句柄泄漏，一行就能分辨。</item>
-    /// </list>
-    /// <para>
-    /// ⚠️ 全部走 <see cref="Sink"/>（接到 <c>LogDetail</c>，只进 GeZi.log 与诊断包，
-    /// 不刷界面）。探针本身绝不能抛出：任何一处失败都只放弃那一项，不影响程序。
-    /// </para>
-    /// </summary>
+    /// <summary>现场诊断探针：把「用户报卡了」翻译成「谁卡了、卡多久、当时内存多少」。</summary>
     internal static class DiagProbe
     {
         /// <summary>界面多久没响应才算「卡」。</summary>
@@ -66,7 +27,7 @@ namespace GeZi
         /// <summary>最近慢操作的保留条数（卡顿报告里带出来）。</summary>
         private const int SlowOpHistory = 8;
 
-        /// <summary>日志出口（由 MainWindow 挂到 <c>LogDetail</c>）。</summary>
+        /// <summary>日志出口（由 MainWindow 挂到 LogDetail）。</summary>
         public static Action<string> Sink { get; set; }
 
         private static long _baseWorkingSetMb;
@@ -82,10 +43,7 @@ namespace GeZi
         private static readonly object SlowLock = new object();
         private static readonly Queue<string> _slowOps = new Queue<string>(SlowOpHistory);
 
-        /// <summary>
-        /// 启动探针。<paramref name="dispatcher"/> 必须是 UI 线程的调度器；
-        /// 重复调用只生效一次（多窗口/重复初始化都安全）。
-        /// </summary>
+        /// <summary>启动探针。 必须是 UI 线程的调度器； 重复调用只生效一次（多窗口/重复初始化都安全）。</summary>
         public static void Start(Dispatcher dispatcher)
         {
             if (dispatcher == null) return;
@@ -94,8 +52,6 @@ namespace GeZi
             _dispatcher = dispatcher;
 
             // 「累计分配」只有开了这个开关才有值。它回答的是「内存为什么涨」：
-            // 累计分配一直在飙、托管堆却不高 → 是短命大对象（LOH）在反复压实；
-            // 两者一起涨 → 是东西没被释放（泄漏）。
             try { AppDomain.MonitoringIsEnabled = true; } catch { }
 
             try
@@ -140,7 +96,7 @@ namespace GeZi
             }
         }
 
-        /// <summary><see cref="Measure(string, Action)"/> 的带返回值版本。</summary>
+        /// <summary>的带返回值版本。</summary>
         public static T Measure<T>(string name, Func<T> func)
         {
             if (func == null) return default(T);
@@ -251,14 +207,7 @@ namespace GeZi
             Report("[慢操作] " + text + "（UI 线程）");
         }
 
-        /// <summary>
-        /// 看门狗：每 500ms 往 UI 线程扔一个空操作并与它对齐。
-        /// <para>
-        /// 用 <see cref="DispatcherPriority.Send"/>（最高优先级）：只要 UI 线程还在泵消息，
-        /// 它就会立刻执行。所以「扔不进去」等价于「界面真的没在动」，
-        /// 不会把「UI 正忙着处理别的 Normal 优先级消息」误报成卡顿。
-        /// </para>
-        /// </summary>
+        /// <summary>看门狗：每 500ms 往 UI 线程扔一个空操作并与它对齐。</summary>
         private static void LagWatch()
         {
             bool lagging = false;
@@ -274,10 +223,6 @@ namespace GeZi
                     try
                     {
                         // 🚨 2026-12-05：原来是 Invoke(priority, (Action)(() => {}), TimeSpan) ——
-                        //    命中 Invoke(priority, delegate, object) 重载，把 TimeSpan 当成
-                        //    **委托参数**传，执行时抛 TargetParameterCountException（不是 TimeoutException），
-                        //    于是 LagWatch 永远判不出「卡顿」，超时探测形同虚设。
-                        //    改成显式等待 DispatcherOperation：超时才 Abort 并抛 TimeoutException。
                         var probe = _dispatcher.InvokeAsync((Action)(() => { }),
                             DispatcherPriority.Send);
                         // Wait(TimeSpan) 返回 DispatcherOperationStatus（.NET Framework 签名），

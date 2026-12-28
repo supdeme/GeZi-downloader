@@ -1,4 +1,4 @@
-<!--
+﻿<!--
     主按钮与操作按钮
     ============================================================
     本文件是原 Styles.xaml（1930 行）按职责拆出的资源字典之一（2026-10-24 代码规范化）。
@@ -22,23 +22,18 @@
     <!-- ============================================================
          按钮：主色实心
          ============================================================ -->
-    <!-- 主按钮从实心靛蓝改成**深灰底白字**。
-         参考 Motrix：全站几乎零彩色，主操作用深色而非品牌蓝。
-         保留"唯一实心"的层级（与描边/幽灵按钮区分），只是把颜色从蓝换成中性深灰。
-         🚨
-            旧话是「TextOnPrimaryBrush 在深色主题下仍是白字，正好复用，不用新增画笔」，
-            这句在去蓝改造后**不再成立**：
-              · 亮色主题：SolidBtnBg=#1F2430（深底） + SolidBtnFg=#FFFFFF（白字）
-              · 深色主题：SolidBtnBg=#E8EAF0（浅底） + SolidBtnFg=#1A1D23（深字）  ← 反过来
-            ⇒ 按钮内的图标/文字**一律用 SolidBtnFgBrush**（它就是 Foreground 用的画笔）；
-            ⛔ 绝不能写 TextOnPrimaryBrush —— 那个两个主题恒为纯白，画在深色主题的浅灰底上会直接消失
-              （用户反馈「下载选中」「获取二维码」的图标看不见，就是这个原因）。 -->
+    <!-- 主按钮 = 品牌色实心 + 白字（2026-12-25 品牌色回归）。
+         全应用「哪里能点、哪里是当前」只认这一个主色：主按钮、选中态、聚焦环、
+         进度条、开关全部用 Primary 系列，风格统一（参考苦力怕启动器 / 大厂做法）。
+         🚨 按钮内的图标/文字**一律用 SolidBtnFgBrush**（它就是 Foreground 用的画笔）；
+            ⛔ 绝不能写 TextOnPrimaryBrush —— 那个两个主题恒为纯白，深色主题下若主按钮
+              不是深底就会直接消失。 -->
     <Style x:Key="PrimaryButton" TargetType="Button">
         <Setter Property="FontFamily" Value="{StaticResource AppFontFamily}"/>
         <Setter Property="FontSize" Value="13"/>
         <Setter Property="Foreground" Value="{DynamicResource SolidBtnFgBrush}"/>
         <Setter Property="Background" Value="{DynamicResource SolidBtnBgBrush}"/>
-        <Setter Property="Padding" Value="16,7"/>
+        <Setter Property="Padding" Value="16,8"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="SnapsToDevicePixels" Value="True"/>
         <Setter Property="Template">
@@ -46,7 +41,7 @@
                 <ControlTemplate TargetType="Button">
                     <Grid>
                         <!-- 焦点环：默认隐藏，键盘聚焦时才出现（不改变按钮本体几何） -->
-                        <Border x:Name="FocusRing" Margin="-3" CornerRadius="12"
+                        <Border x:Name="FocusRing" Margin="-3" CornerRadius="11"
                                 BorderBrush="{DynamicResource BorderBrushStrong}"
                                 BorderThickness="2" Visibility="Collapsed"/>
                         <Border x:Name="Bd"
@@ -58,18 +53,16 @@
                         </Border>
                     </Grid>
                     <ControlTemplate.Triggers>
-                        <!-- 悬停/按下用中性灰的明暗变化（不再用蓝色系）。
-                             BorderStrong 比 TextPrimary 略亮 = 悬停提亮；
-                             TextSecondary 更深 = 按下压暗。深浅主题下都是灰阶，不引入彩色。 -->
+                        <!-- 悬停/按下：主色的明度变化（不引入第二种颜色） -->
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="Bd" Property="Background"
                                     Value="{DynamicResource SolidBtnBgBrush}"/>
-                                    <Setter TargetName="Bd" Property="Opacity" Value="0.85"/>
+                            <Setter TargetName="Bd" Property="Opacity" Value="0.85"/>
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="Bd" Property="Background"
                                     Value="{DynamicResource SolidBtnBgBrush}"/>
-                                    <Setter TargetName="Bd" Property="Opacity" Value="0.72"/>
+                            <Setter TargetName="Bd" Property="Opacity" Value="0.72"/>
                         </Trigger>
                         <!--
                             Focus 态：此前完全缺失 —— 用键盘 Tab 走一遍，界面上
@@ -105,14 +98,14 @@
             左右各多 1px 边框，合计正好补回 16+16 = 15+15+1+1。
             不这样补偿的话，主按钮与次按钮并排时宽度会差 4px（用户截图反馈过）。
         -->
-        <Setter Property="Padding" Value="15,7"/>
+        <Setter Property="Padding" Value="15,8"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="SnapsToDevicePixels" Value="True"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
                     <Grid>
-                        <Border x:Name="FocusRing" Margin="-3" CornerRadius="12"
+                        <Border x:Name="FocusRing" Margin="-3" CornerRadius="11"
                                 BorderBrush="{DynamicResource BorderBrushStrong}"
                                 BorderThickness="2" Visibility="Collapsed"/>
                         <Border x:Name="Bd"
@@ -160,14 +153,14 @@
         <Setter Property="FontSize" Value="13"/>
         <Setter Property="Foreground" Value="{DynamicResource TextOnPrimaryBrush}"/>
         <Setter Property="Background" Value="{DynamicResource DangerBrush}"/>
-        <Setter Property="Padding" Value="16,7"/>
+        <Setter Property="Padding" Value="16,8"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="SnapsToDevicePixels" Value="True"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
                     <Grid>
-                        <Border x:Name="FocusRing" Margin="-3" CornerRadius="12"
+                        <Border x:Name="FocusRing" Margin="-3" CornerRadius="11"
                                 BorderBrush="{DynamicResource DangerLightBrush}"
                                 BorderThickness="2" Visibility="Collapsed"/>
                         <Border x:Name="Bd"
@@ -225,12 +218,12 @@
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="Bd" Property="Background"
-                                    Value="{DynamicResource SurfaceAltBrush}"/>
+                                    Value="{DynamicResource SurfaceSunkenBrush}"/>
                             <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="Bd" Property="Background"
-                                    Value="{DynamicResource SurfaceSunkenBrush}"/>
+                                    Value="{DynamicResource BorderBrushSoft}"/>
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
                             <Setter TargetName="FocusRing" Property="Visibility" Value="Visible"/>
@@ -324,12 +317,12 @@
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="Bd" Property="Background"
-                                    Value="{DynamicResource SurfaceAltBrush}"/>
+                                    Value="{DynamicResource SurfaceSunkenBrush}"/>
                             <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="Bd" Property="Background"
-                                    Value="{DynamicResource SurfaceSunkenBrush}"/>
+                                    Value="{DynamicResource BorderBrushSoft}"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter Property="Opacity" Value="0.45"/>

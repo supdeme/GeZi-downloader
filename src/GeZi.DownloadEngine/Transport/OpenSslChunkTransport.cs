@@ -1,12 +1,4 @@
 // GeZi 鸽子下载器
-// Copyright (C) 2026 GeZi contributors
-// SPDX-License-Identifier: AGPL-3.0-or-later
-//
-// OpenSSL 取流实现。
-// 为什么需要它：UC 的下载 CDN dl-pc-sz-cf.pds.uc.cn 与 pc-api.uc.cn 同策，
-// 按 TLS ClientHello 指纹过滤，Windows 自带的 SChannel 一律回
-// 403 RequestDeniedByCallback / require login [auth not found]。
-// 实测同一个直链、同一份 Cookie 换到 OpenSSL 3.5.7 通道立刻回 206。
 
 using System;
 using System.Collections.Generic;
@@ -16,9 +8,7 @@ using GeZi.Core.Support;
 
 namespace GeZi.DownloadEngine.Transport
 {
-    /// <summary>
-    /// 基于 OpenSSL 3.5.7 原生库的取流实现（UC 专用）。
-    /// </summary>
+    /// <summary>基于 OpenSSL 3.5.7 原生库的取流实现（UC 专用）。</summary>
     public sealed class OpenSslChunkTransport : IChunkTransport
     {
         /// <summary>共享单例（无状态）。</summary>
@@ -42,9 +32,9 @@ namespace GeZi.DownloadEngine.Transport
             if (request == null) throw new ArgumentNullException("request");
             cancel.ThrowIfCancellationRequested();
 
-            // OpenSslTls 是同步阻塞 API（SSL_read 阻塞），放到线程池执行，
-            // 避免在调用方的 Task 线程上阻塞事件循环。
-            return Task.Run(() =>
+            // OpenSslTls 是同步阻塞 API（SSL_read 阻塞）。必须放专用线程池，不能扔进 .NET 全局池：
+            // 全局池每秒只补 1~2 个线程，开几百条连接时池被占满，UI 的 await 回调跟着排队变卡。
+            return GeZi.Core.Support.BlockingIoPool.RunAsync(() =>
             {
                 cancel.ThrowIfCancellationRequested();
 

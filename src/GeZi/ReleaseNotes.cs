@@ -1,15 +1,4 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Collections.Generic;
@@ -20,16 +9,7 @@ using System.Windows.Media;
 
 namespace GeZi
 {
-    /// <summary>
-    /// 把 Release 的 Markdown 正文渲染成 FlowDocument。
-    ///
-    /// <para>
-    /// 更新窗原来直接把 Markdown 丢进只读 TextBox，用户看到的是满屏 <c>##</c>、<c>**</c> ——
-    /// 截图里「更新说明」区就是一堆记号。这里只做发布说明实际会用到的那一小撮语法：
-    /// 标题、无序/有序列表、引用、代码块、分隔线、行内粗体与行内代码。
-    /// 认不出的写法一律按普通段落原样显示，绝不吞文字。
-    /// </para>
-    /// </summary>
+    /// <summary>把 Release 的 Markdown 正文渲染成 FlowDocument。</summary>
     internal static class ReleaseNotes
     {
         public static FlowDocument Render(string markdown, double fontSize,
@@ -166,7 +146,7 @@ namespace GeZi
             return doc;
         }
 
-        /// <summary>WPF 的 <c>System.Windows.Documents.List</c> 与泛型 <c>List&lt;T&gt;</c> 重名，用别名收口。</summary>
+        /// <summary>WPF 的 System.Windows.Documents.List 与泛型 List&lt;T&gt; 重名，用别名收口。</summary>
         private sealed class DocList : System.Windows.Documents.List
         {
         }

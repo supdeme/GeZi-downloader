@@ -1,4 +1,4 @@
-<!--
+﻿<!--
     侧栏导航 / 头像 / 容量条
     ============================================================
     本文件是原 Styles.xaml（1930 行）按职责拆出的资源字典之一（2026-10-24 代码规范化）。
@@ -100,12 +100,17 @@
             <Setter.Value>
                 <ControlTemplate TargetType="TabItem">
                     <Border x:Name="Bd" Background="Transparent">
+                        <Border.RenderTransform>
+                            <TranslateTransform x:Name="TabShift" Y="0"/>
+                        </Border.RenderTransform>
                         <ContentPresenter ContentSource="Content"/>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsSelected" Value="False">
                             <Setter TargetName="Bd" Property="Visibility" Value="Collapsed"/>
                         </Trigger>
+                        <!-- 2026-12-26（用户：「点击这些按钮切换到其他页的时候那些页直接出来就行不需要逐渐出现的动画」）：
+                             去掉切页淡入 + 上移动画，切页直接显示。 -->
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
@@ -157,13 +162,13 @@
                                         Background="{DynamicResource SurfaceSunkenBrush}"
                                         IsHitTestVisible="False"/>
                                 <Border x:Name="HoverBg" CornerRadius="8" Opacity="0"
-                                        Background="{DynamicResource SurfaceAltBrush}"
+                                        Background="{DynamicResource SurfaceSunkenBrush}"
                                         IsHitTestVisible="False"/>
                                 <Canvas x:Name="RippleHost" ClipToBounds="True"
                                         IsHitTestVisible="False"/>
-                                <!-- 选中：左侧 3px 指示竖条（淡入淡出，不再硬弹）。
-                                     从主色蓝改成 TextPrimary（深灰/黑）——
-                                     蓝色只留给 Logo。指示性靠这条深色竖线 + 底色 + 粗体共同表达。 -->
+                                <!-- 选中：左侧 3px 主色指示竖条（淡入淡出，不再硬弹）。
+                                     2026-12-25：主色回归 —— 选中项 = 浅主色底 + 主色竖条 + 主色文字，
+                                     与主按钮/聚焦/进度条共用同一个主色（苦力怕启动器同款逻辑）。 -->
                                 <Border x:Name="SelBar" Width="3" CornerRadius="2"
                                         HorizontalAlignment="Left" Margin="2,7"
                                         Opacity="0"
@@ -261,16 +266,11 @@
                             <Setter Property="FontWeight" Value="SemiBold"/>
                         </Trigger>
                         <!--
-                            键盘焦点环：多加一个 IsMouseOver=False 条件。
-                            单靠 IsKeyboardFocused 会在鼠标点击后也亮起（就是那个 bug）。
+                            2026-12-25（用户截图）：鼠标点「关于」后移开，焦点还在项上 →
+                            黑色 1.5px 焦点框一直挂着，像被选中了两次（大厂 NavigationView 的
+                            选中项也不画焦点框）。这里不再显示 FocusRing：选中态已有
+                            SelBg 浅灰底 + SelBar 竖条 + 深色粗体字，足够明确。
                         -->
-                        <MultiTrigger>
-                            <MultiTrigger.Conditions>
-                                <Condition Property="IsKeyboardFocused" Value="True"/>
-                                <Condition Property="IsMouseOver" Value="False"/>
-                            </MultiTrigger.Conditions>
-                            <Setter TargetName="FocusRing" Property="Visibility" Value="Visible"/>
-                        </MultiTrigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
@@ -285,7 +285,7 @@
         <Setter Property="VerticalAlignment" Value="Center"/>
         <Setter Property="Stroke" Value="{Binding Foreground,
                     RelativeSource={RelativeSource AncestorType=ListBoxItem}}"/>
-        <Setter Property="StrokeThickness" Value="1.9"/>
+        <Setter Property="StrokeThickness" Value="1.8"/>
         <Setter Property="StrokeStartLineCap" Value="Round"/>
         <Setter Property="StrokeEndLineCap" Value="Round"/>
         <Setter Property="StrokeLineJoin" Value="Round"/>
@@ -293,7 +293,7 @@
 
     <Style x:Key="NavItemText" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource AppFontFamily}"/>
-        <Setter Property="FontSize" Value="13.5"/>
+        <Setter Property="FontSize" Value="14"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
         <Setter Property="Margin" Value="11,0,0,0"/>
         <Setter Property="Foreground" Value="{Binding Foreground,

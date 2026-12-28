@@ -1,71 +1,53 @@
 using System;
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Media.Animation;
 
 namespace GeZi
 {
-    /// <summary>
-    /// 「灵动岛」——加完下载任务后的轻提示条。
-    /// <para>
-    /// 用户要求（2026-10-26）：点「下载」后不要直接跳到任务页，先在底部弹一条提示，
-    /// 想看再点「查看」过去。多次添加会合并成一条，不会叠一堆出来。
-    /// </para>
-    /// <para>
-    /// 持续时间：用户 2026-10-27 要求从 7 秒改成 <b>2 秒</b>（原来代码里是 8 秒，
-    /// 用户按观感说的 7 秒）。鼠标停在上面时暂停计时，移开继续。
-    /// </para>
-    /// </summary>
+    /// <summary>「灵动岛」——加完下载任务后的轻提示条。</summary>
     public partial class MainWindow
     {
-        /// <summary>灵动岛自动淡出的时长（秒）。</summary>
+        /// <summary>灵动岛自动淡出的最短时长（秒）。</summary>
         private const int IslandAutoCloseSeconds = 2;
+
+        /// <summary>2026-12-27：按文案长度算停留时间——短文案 2 秒，长文案按字数延长，最多 6 秒。</summary>
+        private static int IslandAutoCloseSecondsFor(string text)
+        {
+            int len = string.IsNullOrEmpty(text) ? 0 : text.Length;
+            if (len <= 10) return IslandAutoCloseSeconds;
+            return Math.Min(6, IslandAutoCloseSeconds + (len - 10) / 10);
+        }
 
         private int _islandJobs;
         private long _islandBytes;
         /// <summary>顺次取链进度：已入队文件数 / 本次要取的总文件数（0 = 不在取链中）。</summary>
         private int _islandChainQueued;
         private int _islandChainTotal;
-        /// <summary>
-        /// 取链进度文案的动词。默认「正在准备直链」——
-        /// 「链」是内部概念，用户看不懂在等什么（2026-10-30 改）。
-        /// </summary>
+        /// <summary>取链进度文案的动词。默认「正在准备直链」—— 「链」是内部概念，用户看不懂在等什么（2026-10-30 改）。</summary>
         private string _islandChainVerb = "正在准备直链";
-        /// <summary>
-        /// 阶段文案（非空时优先于取链进度显示）。
-        /// 用户 2026-10-29 要求：「我希望在入队中就会显示灵动岛，
-        /// 如果在入队中的时候是检查入队文件就有相应的文案」。
-        /// 于是在「展开文件夹 / 统计文件数」这段还没有具体进度可报的时间里，
-        /// 用一句「正在检查文件…」把岛先亮出来，别让用户以为点了没反应。
-        /// </summary>
+        /// <summary>阶段文案（非空时优先于取链进度显示）。</summary>
         private string _islandStage;
-        /// <summary>
-        /// 当前阶段文案是不是「一次性通知」（显示 2 秒后自动收起）。
-        /// <para>
-        /// 🚨 为什么必须区分：<see cref="SetIslandStage"/> 的文案是为「正在检查文件…」
-        /// 这类**持续阶段**设计的 —— <see cref="RestartIslandTimer"/> 的 Tick 里
-        /// 「有阶段文案就不关，继续重启计时」，所以它压根不会自己消失，只能由调用方
-        /// 再调一次 <c>SetIslandStage(null)</c> 清掉。
-        /// 如果「有任务正在进行，暂停任务后再改设置」这种一次性提示也走那条路，
-        /// 岛会**永久挂在屏幕上**，用户点了叉才能关。
-        /// </para>
-        /// </summary>
+        /// <summary>当前阶段文案是不是「一次性通知」（显示 2 秒后自动收起）。</summary>
         private bool _islandStageTransient;
         /// <summary>灵动岛上「已入队 N」的真实目标值（每批 30 个跳一次）。</summary>
         private int _islandTargetQueued;
-        /// <summary>灵动岛上实际显示的数字（由 <see cref="PumpIslandQueued"/> 平滑推向目标值）。</summary>
+        /// <summary>灵动岛上实际显示的数字（由 平滑推向目标值）。</summary>
         private int _islandShownQueued;
         /// <summary>把显示数字平滑推向目标值的 30ms 定时器。</summary>
         private System.Windows.Threading.DispatcherTimer _islandPumpTimer;
         private bool _islandOpen;
         private System.Windows.Threading.DispatcherTimer _islandTimer;
         private bool _islandHover;
-        /// <summary>鼠标进出事件是否已挂过。挂过就不能再挂 —— 每次显示都 += 会累积 lambda。</summary>
+        /// <summary>鼠标进出事件是否已挂过。</summary>
         private bool _islandHooked;
+        /// <summary>2026-12-27：灵动岛「查看」按钮要打开的文件路径（更新包下载完成时设置）。</summary>
+        private string _islandActionPath;
+        /// <summary>「查看」按钮出现的时刻（20 秒后自动淡出，免一直挂着）。</summary>
+        private DateTime _islandActionSetUtc;
 
 
-        /// <summary>
-        /// 显示（或累加）灵动岛提示。
-        /// </summary>
+        /// <summary>显示（或累加）灵动岛提示。</summary>
         /// <param name="jobs">本次新增的文件数</param>
         /// <param name="bytes">本次新增的总字节数（未知传 0）</param>
         private void ShowIsland(int jobs, long bytes)
@@ -99,28 +81,39 @@ namespace GeZi
         }
 
 
-        /// <summary>
-        /// 确保灵动岛处于可见状态（首次显示时做滑入 + 淡入，并挂鼠标进出）。
-        /// 抽出来是为了让「只显示取链进度」也能复用同一套动画。
-        /// </summary>
+        /// <summary>确保灵动岛处于可见状态（首次显示时从中间向两边展开 + 淡入，并挂鼠标进出）。</summary>
         private void EnsureIslandVisible()
         {
             if (Island == null || _islandOpen) return;
             _islandOpen = true;
             Island.Visibility = Visibility.Visible;
-            // 从下方 18px 处滑上来 + 淡入
-            var shift = new DoubleAnimation(18, 0, TimeSpan.FromMilliseconds(240))
-            {
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-            };
-            IslandShift.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, shift);
 
-            var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200));
+            // 从中间向两边展开：ScaleX 0→1（RenderTransformOrigin=0.5,0.5，GPU 合成不触发布局，
+            // 比 Width 动画流畅），同时淡入；内容延迟淡入，避免文字被压扁的观感。
+            if (IslandScale != null)
+            {
+                IslandScale.ScaleX = 0;
+                var grow = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(220))
+                {
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                };
+                IslandScale.BeginAnimation(ScaleTransform.ScaleXProperty, grow);
+            }
+
+            var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160));
             Island.BeginAnimation(UIElement.OpacityProperty, fade);
 
-            // 鼠标停在岛上时保持常驻，移开才继续计时。
+            if (IslandContent != null)
+            {
+                IslandContent.Opacity = 0;
+                var contentFade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160))
+                {
+                    BeginTime = TimeSpan.FromMilliseconds(60)
+                };
+                IslandContent.BeginAnimation(UIElement.OpacityProperty, contentFade);
+            }
+
             // 🚨 只能挂一次：以前这两行写在「首次显示」分支里，但分支条件失效时会
-            // 反复 += 同一对 lambda，N 次显示后就有 N 对订阅（内存泄漏 + 重复计时）。
             if (!_islandHooked)
             {
                 _islandHooked = true;
@@ -130,23 +123,37 @@ namespace GeZi
         }
 
 
-        /// <summary>重启自动淡出计时（2 秒）。</summary>
+        /// <summary>重启自动淡出计时（短文案 2 秒，长文案按字数延长，最多 6 秒）。</summary>
         private void RestartIslandTimer()
         {
             StopIslandTimer();
             if (!_islandOpen) return;
+            string shown = IslandText != null ? (IslandText.Text ?? "") : (_islandStage ?? "");
             _islandTimer = new System.Windows.Threading.DispatcherTimer
             {
-                Interval = TimeSpan.FromSeconds(IslandAutoCloseSeconds)
+                Interval = TimeSpan.FromSeconds(IslandAutoCloseSecondsFor(shown))
             };
             _islandTimer.Tick += (s, e) =>
             {
                 StopIslandTimer();
                 if (_islandHover) return;   // 鼠标还在上面 → 不关
-                // 一次性通知（如「有任务正在进行…」）会被这里收起，符合预期。
+                // 2026-12-27：一次性通知到点就撤掉——否则取链进行中弹的提示会一直挂着（Tick 看到取链未完成就重启定时器，但 _islandStage 还是那条提示）。
+                if (_islandStageTransient)
+                {
+                    _islandStage = null;
+                    _islandStageTransient = false;
+                    UpdateIslandText();
+                }
                 // 有**持续**阶段文案（正在检查文件…）→ 别收起来，继续显示
                 if (!string.IsNullOrEmpty(_islandStage) && !_islandStageTransient)
                 {
+                    // 2026-12-27：更新包下载完成带「查看」按钮——停留 20 秒后自动淡出，免一直挂着。
+                    if (!string.IsNullOrEmpty(_islandActionPath)
+                        && (DateTime.UtcNow - _islandActionSetUtc) > TimeSpan.FromSeconds(20))
+                    {
+                        HideIsland();
+                        return;
+                    }
                     RestartIslandTimer();
                     return;
                 }
@@ -186,11 +193,7 @@ namespace GeZi
         }
 
 
-        /// <summary>
-        /// 顺次取链时刷新灵动岛上的取链进度。
-        /// queued = 已入队文件数，total = 本次要取的总文件数；
-        /// 取完（queued >= total）后恢复普通「已加入下载队列」文案，计时器照常淡出。
-        /// </summary>
+        /// <summary>顺次取链时刷新灵动岛上的取链进度。</summary>
         private void SetIslandChainProgress(int queued, int total, string verb = null)
         {
             _islandChainQueued = queued;
@@ -217,10 +220,7 @@ namespace GeZi
             }
         }
 
-        /// <summary>
-        /// 取链结束（完成或中断）→ 撤掉灵动岛上的取链进度，让它按常规 2 秒淡出。
-        /// 若压根没有下载任务（例如「导出直链」），直接收起，别显示「0 个文件」。
-        /// </summary>
+        /// <summary>取链结束（完成或中断）→ 撤掉灵动岛上的取链进度，让它按常规 2 秒淡出。</summary>
         private void ClearIslandChainProgress()
         {
             _islandChainQueued = 0;
@@ -238,6 +238,8 @@ namespace GeZi
                     // 收尾时把显示数字一次补齐，别停在半路
                     _islandShownQueued = 0;
                     UpdateIslandText();
+                    // 2026-12-27：定时器可能已停（上一次 Tick 已 StopIslandTimer）——不重启的话灵动岛会一直挂着。
+                    RestartIslandTimer();
                 }
             }
             catch
@@ -257,16 +259,8 @@ namespace GeZi
             }
             else if (_islandChainTotal > 0 && _islandShownQueued < _islandChainTotal)
             {
-                // 顺次取链进行中 → 只显示取链进度（此时还没开始下载，别再说「已加入下载队列」）
                 // 🚨 显示的是**平滑爬升后的** _islandShownQueued，不是真实值 _islandChainQueued。
-                //    用户 2026-10-29：「灵动岛上的文件每次三十三十个的刷新感觉特别不流畅，
-                //    如果能数字能够快速一个一个增加看起来是不是就流畅很多」。
-                //    真实进度是一批 30 个跳一次，这里用 30ms 的定时器把它拆成 1、2、3… 慢慢爬，
-                //    取链本身仍然是批量跑的（一次请求带多个 fid 才快），只有显示是细的。
-                //
                 // 🚨 2026-10-30：已经有文件入队（说明前面的块真的开始下了）时必须双段表达。
-                //    2000 个文件时用户看到「正在准备直链 30/2000」会以为一个都没开始，
-                //    实际前 8 个早就在下了 —— 这是用户明确反馈过的误解。
                 if (_islandJobs > 0)
                 {
                     // 2026-11-01（用户反馈「文案不准确，同时执行取链和下载，却只写直链获取」）：
@@ -288,10 +282,7 @@ namespace GeZi
         }
 
 
-        /// <summary>
-        /// 设置阶段文案（例如「正在检查文件…」）。
-        /// 传 null 或空串表示清掉阶段文案，回到取链进度 / 入队结果。
-        /// </summary>
+        /// <summary>设置阶段文案（例如「正在检查文件…」）。</summary>
         private void SetIslandStage(string stage)
         {
             _islandStage = string.IsNullOrEmpty(stage) ? null : stage;
@@ -311,14 +302,70 @@ namespace GeZi
         }
 
 
-        /// <summary>
-        /// 弹一条**一次性**轻提示（2 秒后自动淡出，鼠标悬停时暂停）。
-        /// <para>
-        /// 与 <see cref="SetIslandStage"/> 的区别只有一个：到点会被
-        /// <see cref="RestartIslandTimer"/> 的 Tick 正常收起，不需要调用方再清一次。
-        /// 用于「有任务正在进行，暂停任务后再改设置」这类不需要用户持续关注的提示。
-        /// </para>
-        /// </summary>
+        /// <summary>2026-12-27：更新包下载进度（持续显示，直到完成/失败/取消）。</summary>
+        private void ShowIslandUpdateProgress(UpdateDownloadState s)
+        {
+            if (Island == null || s == null) return;
+            try
+            {
+                int pct = 0;
+                if (s.Total > 0)
+                {
+                    pct = (int)(s.Done * 100 / s.Total);
+                    if (pct < 0) pct = 0;
+                    if (pct > 100) pct = 100;
+                }
+                string text = s.Phase == "resolving"
+                    ? "正在查找最新版本…"
+                    : "正在下载更新 v" + s.Version + " · " + pct + "%"
+                      + (s.Speed > 0 ? " · " + Util.FormatSize((long)s.Speed) + "/s" : "");
+                _islandStage = text;
+                _islandStageTransient = false;
+                _islandActionPath = null;
+                if (IslandActionBtn != null) IslandActionBtn.Visibility = Visibility.Collapsed;
+                UpdateIslandText();
+                EnsureIslandVisible();
+                RestartIslandTimer();
+            }
+            catch
+            {
+                // 灵动岛进度只是附加显示；失败不影响下载本身。
+            }
+        }
+
+        /// <summary>2026-12-27：更新包下载完成——显示「查看」按钮，点它定位文件。</summary>
+        private void ShowIslandUpdateDone(string path)
+        {
+            if (Island == null) return;
+            try
+            {
+                _islandStage = "更新包已下载完成";
+                _islandStageTransient = false;
+                _islandActionPath = path;
+                _islandActionSetUtc = DateTime.UtcNow;
+                if (IslandActionBtn != null) IslandActionBtn.Visibility = Visibility.Visible;
+                UpdateIslandText();
+                EnsureIslandVisible();
+                RestartIslandTimer();
+            }
+            catch
+            {
+                // 灵动岛提示只是附加显示；失败不影响已下载的文件。
+            }
+        }
+
+        private void OnIslandActionClick(object sender, RoutedEventArgs e)
+        {
+            string path = _islandActionPath;
+            if (!string.IsNullOrEmpty(path))
+            {
+                try { ShellReveal.Reveal(path); } catch { /* 定位失败不影响已下载的文件。 */ }
+            }
+            HideIsland();
+        }
+
+
+        /// <summary>弹一条**一次性**轻提示（2 秒后自动淡出，鼠标悬停时暂停）。</summary>
         private void ShowIslandNotice(string notice)
         {
             _islandStage = string.IsNullOrEmpty(notice) ? null : notice;
@@ -337,13 +384,23 @@ namespace GeZi
         }
 
 
-        /// <summary>
-        /// 统一的「需要登录」轻提示（用户 m18669/m18688：所有需登录的提示都改走灵动岛，
-        /// 不再弹模态框）。灵动岛一次性提示 2 秒，同时把用户带到登录页 ——
-        /// 切页是持续可见的，弥补轻提示会消失这一点，用户不会觉得「点了没反应」。
-        /// 可在任意线程调用（内部走 <see cref="RunOnUi"/>）。
-        /// 日志由各调用点自己记，避免重复。
-        /// </summary>
+        /// <summary>续期结果提示：只有失败/失效才提示；成功静默（2026-12-26 用户要求）。</summary>
+        private void ShowRenewResultNotice(bool ok, string panName, string detail)
+        {
+            // 2026-12-26：用户要求——所有网盘续期成功都不给任何提示（灵动岛/软弹窗都不弹），只在失败和失效时提示。
+            if (ok)
+                return;
+            string title = (panName ?? "") + "续期失败";
+            string text = string.IsNullOrEmpty(detail) ? "请点「登录账号」重新登录。" : detail;
+            RunOnUi(() =>
+            {
+                try { ShowIslandNotice(title + "：" + text); } catch { /* 灵动岛提示失败不影响续期结果。 */ }
+                try { NotifyToast.Show(title, text, null); } catch { /* 软弹窗提示失败不影响续期结果。 */ }
+            });
+        }
+
+
+        /// <summary>统一的「需要登录」轻提示（用户 m18669/m18688：所有需登录的提示都改走灵动岛， 不再弹模态框）。</summary>
         private void NoticeNeedLogin(string message, bool goToLogin = true)
         {
             RunOnUi(() =>
@@ -354,15 +411,7 @@ namespace GeZi
         }
 
 
-        /// <summary>
-        /// 把灵动岛上的取链数字从当前显示值平滑推进到目标值。
-        /// <para>
-        /// 真实进度是一批 30 个跳一次（一个 HTTP 请求带 30 个 fid），
-        /// 直接显示就是 0 → 30 → 60，观感上像卡住之后猛跳一下。
-        /// 这里用一个 30ms 的定时器把这段差距摊开：差距大就多走几步，差距小就走 1 步，
-        /// 大约 150~250ms 收敛 —— 既跟得上真实进度，看起来又是「一个一个涨」。
-        /// </para>
-        /// </summary>
+        /// <summary>把灵动岛上的取链数字从当前显示值平滑推进到目标值。</summary>
         private void PumpIslandQueued()
         {
             if (_islandShownQueued >= _islandTargetQueued)
@@ -412,9 +461,6 @@ namespace GeZi
             try
             {
                 // 双保险：NavList 与 Tabs 是双向同步的，但任一侧的判等分支
-                // （i == 对方.SelectedIndex 就 return）在某些中间态下会让赋值变成空操作。
-                // 这里两个都设一遍，先 Tabs（触发 OnTabsSelectionChanged 同步 NavList），
-                // 再把 NavList 补一次，保证「查看」一定能跳到任务页。
                 Tabs.SelectedIndex = 1;
                 if (NavList != null && NavList.SelectedIndex != 1)
                     NavList.SelectedIndex = 1;
@@ -447,22 +493,37 @@ namespace GeZi
                 _islandStageTransient = false;
                 _islandTargetQueued = 0;
                 _islandShownQueued = 0;
+                _islandActionPath = null;
+                if (IslandActionBtn != null) IslandActionBtn.Visibility = Visibility.Collapsed;
                 StopIslandPump();
                 StopIslandTimer();
 
-                var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(150));
-                fade.Completed += (s, e2) =>
+                // 向中间收起：ScaleX 1→0 + 淡出。
+                if (IslandScale != null)
                 {
-                    try
+                    var shrink = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(150))
                     {
-                        Island.Visibility = Visibility.Collapsed;
-                        IslandShift.Y = 18;
-                    }
-                    catch
+                        EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
+                    };
+                    shrink.Completed += (s, e2) =>
                     {
-                        // 淡出动画已把 Opacity 降到 0，即使 Collapsed/位移没设上岛也不可见；状态字段已在上方清空，下一次 ShowIsland 会重新设 Visible。
-                    }
-                };
+                        try
+                        {
+                            if (!_islandOpen)
+                            {
+                                Island.Visibility = Visibility.Collapsed;
+                                IslandScale.ScaleX = 1;
+                            }
+                        }
+                        catch
+                        {
+                            // 淡出动画已把 Opacity 降到 0，即使 Collapsed/缩放没设上岛也不可见；状态字段已在上方清空，下一次 ShowIsland 会重新设 Visible。
+                        }
+                    };
+                    IslandScale.BeginAnimation(ScaleTransform.ScaleXProperty, shrink);
+                }
+
+                var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(140));
                 Island.BeginAnimation(UIElement.OpacityProperty, fade);
             }
             catch

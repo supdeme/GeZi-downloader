@@ -1,15 +1,4 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Collections.Generic;
@@ -23,37 +12,13 @@ using System.Threading.Tasks;
 
 namespace GeZi.Core.Support
 {
-    /// <summary>
-    /// 用 **OpenSSL** 发 HTTPS 请求的最小传输层（2026-10-11 新增，用来取代内置 CPython）。
-    /// <c>pan.quark.cn</c> 的前置 ALB 按 **TLS ClientHello 指纹**过滤。实测（2026-10-11，均强制直连）：
-    /// <code>
-    ///   SChannel（.NET HttpClient / Windows 自带 curl）        → ❌ 连接被重置
-    ///   OpenSSL 3.0.18（系统 Python 3.14 的 ssl）              → ❌ 连接被强制关闭
-    ///   BouncyCastle 2.7（纯托管 TLS，含 TLS1.2/1.3 两种组合）  → ❌ 同上
-    ///   OpenSSL 3.5.7（内置 CPython 自带的那套）                → ✅ HTTP 200
-    /// </code>
-    /// ⇒ **只有 OpenSSL 3.5.7 能过**，所以既不能换托管栈、也不能换版本，
-    ///   只能**直接调用项目里已经固化的那份 OpenSSL 3.5.7**
-    ///   （<c>lib/OpenSSL/libssl-3-x64.dll</c> + <c>libcrypto-3-x64.dll</c>）。
-    /// 同一件事以前是"起一个 CPython 子进程跑 .py"，
-    /// 代价是包体积 +11MB、并且带着"解释器 + 脚本 + 子进程"这组特征（会被杀软当成
-    /// PyInstaller 式载荷，实测命中 BitDefender 系的 <c>Gen:Variant.Yogi</c>）。
-    /// 现在改成 P/Invoke，**指纹完全一致，但不再需要解释器**。
-    /// 本类刻意做得很小：只发 GET、只读到一个响应就结束
-    /// （固定 <c>Connection: close</c>）。它<b>不是</b>通用 HTTP 客户端 ——
-    /// 业务接口一律走 <c>QuarkClient</c> / <c>HttpClient</c>。
-    /// <para>
-    /// 安全：从 Windows 证书存储导出 Root/CA，启用 <c>SSL_VERIFY_PEER</c> +
-    /// <c>SSL_set1_host</c>，证书链/主机名任一失败即终止；没有“忽略证书错误”开关。
-    /// </para>
-    /// ⚠️ <b>平台</b>：DLL 是 x64 的，进程必须是 64 位（AnyCPU 在 64 位系统上即为 x64）。
-    ///    32 位系统上 <see cref="IsAvailable"/> 会是 false，调用方需自行降级
-    ///    （登录页的「导入并登录」可以手动粘 Cookie）。
-    /// </summary>
+    /// <summary>用 **OpenSSL** 发 HTTPS 请求的最小传输层（2026-10-11 新增，用来取代内置 CPython）。</summary>
     public static class OpenSslTls
     {
-        private const string SslDll = "libssl-3-x64.dll";
-        private const string CryptoDll = "libcrypto-3-x64.dll";
+        // BoringSSL 的产物名（自建，见 lib/OpenSSL）。替代原来 9.5 MB 的 OpenSSL 3.5.7，
+        // 只保留 TLS 客户端所需实现；ssl.dll 依赖同目录的 crypto.dll 与 msvcp140.dll。
+        private const string SslDll = "ssl.dll";
+        private const string CryptoDll = "crypto.dll";
 
         private static readonly object ProbeLock = new object();
         private static bool _probed;
@@ -64,13 +29,13 @@ namespace GeZi.Core.Support
         private static readonly object CaLock = new object();
         private static string _caBundlePath;
 
-        /// <summary>本机能否用（DLL 是否加载成功）。首次调用会真正试加载一次。</summary>
+        /// <summary>本机能否用（DLL 是否加载成功）。</summary>
         public static bool IsAvailable
         {
             get { EnsureProbed(); return _available; }
         }
 
-        /// <summary>OpenSSL 运行时版本串（诊断用，例如 <c>OpenSSL 3.5.7 9 Jun 2026</c>）。</summary>
+        /// <summary>OpenSSL 运行时版本串（诊断用，例如 OpenSSL 3.5.7 9 Jun 2026）。</summary>
         public static string VersionString
         {
             get { EnsureProbed(); return _version; }
@@ -82,10 +47,7 @@ namespace GeZi.Core.Support
             get { EnsureProbed(); return _probeError; }
         }
 
-        /// <summary>
-        /// 从 Windows 证书存储导出 Root/CA 到 PEM，供 OpenSSL 做链校验。
-        /// 不随包携带 CA bundle：系统根证书会更新，硬编码的 bundle 迟早过期。
-        /// </summary>
+        /// <summary>从 Windows 证书存储导出 Root/CA 到 PEM，供 OpenSSL 做链校验。</summary>
         private static string EnsureCaBundle()
         {
             lock (CaLock)
@@ -201,7 +163,7 @@ namespace GeZi.Core.Support
                 _probed = true;
                 try
                 {
-                    Native.OPENSSL_init_ssl(0, IntPtr.Zero);
+                    // BoringSSL 没有 OPENSSL_init_ssl 入口：它不需要显式初始化。
                     IntPtr p = Native.OpenSSL_version(0);
                     _version = p == IntPtr.Zero ? "(未知)" : Marshal.PtrToStringAnsi(p);
                     _available = Native.TLS_client_method() != IntPtr.Zero;
@@ -216,17 +178,7 @@ namespace GeZi.Core.Support
 
         // ---------------- 响应 ----------------
 
-        /// <summary>
-        /// 单次响应体最多读多少字节（16 MB）。
-        /// <para>
-        /// 🚨 2026-11-01：原来调用处硬编码 65536（64KB）。UC 的
-        /// <c>/1/clouddrive/share/sharepage/detail</c> 在目录文件较多时响应超过 64KB
-        /// （实测 64970 字节处被切断）→ 最后一段字符串没闭合 →
-        /// 上层 JavaScriptSerializer 抛「ArgumentException: 传入了未终止的字符串」，
-        /// 表现为「HTTP 200 + code:0 却报加载目录失败」。
-        /// 目录类接口的响应再大也就几百 KB，16MB 是绝对安全的上限。
-        /// </para>
-        /// </summary>
+        /// <summary>单次响应体最多读多少字节（16 MB）。</summary>
         private const int MaxResponseBytes = 16 * 1024 * 1024;
 
         /// <summary>一次请求的结果。</summary>
@@ -235,7 +187,7 @@ namespace GeZi.Core.Support
             /// <summary>HTTP 状态码（-1 = 没拿到响应）。</summary>
             public int StatusCode = -1;
 
-            /// <summary>完整响应头原文（含多行 <c>Set-Cookie</c>）。</summary>
+            /// <summary>完整响应头原文（含多行 Set-Cookie）。</summary>
             public string RawHeaders = "";
 
             /// <summary>响应体（已按 Content-Length / chunked 处理）。</summary>
@@ -245,14 +197,7 @@ namespace GeZi.Core.Support
             public readonly List<KeyValuePair<string, string>> Cookies =
                 new List<KeyValuePair<string, string>>();
 
-            /// <summary>
-            /// 响应体是否**可能被截断**（读满了 <see cref="MaxResponseBytes"/> 仍未结束）。
-            /// <para>
-            /// 2026-11-01 新增：原来 <c>ReadAll</c> 硬编码 64KB 上限，UC 的目录响应
-            /// 超过 64KB 就会被切掉最后一个字符串 → 上层 JSON 解析抛「未终止的字符串」，
-            /// 而 HTTP 状态是 200，极难定位。现在上限放大，并保留这个标记供排查。
-            /// </para>
-            /// </summary>
+            /// <summary>响应体是否**可能被截断**（读满了 仍未结束）。</summary>
             public bool Truncated;
 
             public bool Ok { get { return StatusCode >= 200 && StatusCode < 400; } }
@@ -260,11 +205,9 @@ namespace GeZi.Core.Support
 
         // ---------------- 请求 ----------------
 
-        /// <summary>
-        /// 发一个 HTTPS GET。
-        /// </summary>
-        /// <param name="host">主机名（同时用作 SNI 与 Host 头），如 <c>pan.quark.cn</c>。</param>
-        /// <param name="pathAndQuery">以 <c>/</c> 开头的路径 + 查询串。</param>
+        /// <summary>发一个 HTTPS GET。</summary>
+        /// <param name="host">主机名（同时用作 SNI 与 Host 头），如 pan.quark.cn。</param>
+        /// <param name="pathAndQuery">以 / 开头的路径 + 查询串。</param>
         /// <param name="headers">额外请求头（可含 Cookie / User-Agent / Referer…）。</param>
         /// <param name="timeoutMs">连接与读写的超时（毫秒）。</param>
         /// <exception cref="IOException">握手失败、连接被重置等。</exception>
@@ -274,9 +217,7 @@ namespace GeZi.Core.Support
             return Send(host, "GET", pathAndQuery, headers, null, timeoutMs);
         }
 
-        /// <summary>
-        /// 发一个 HTTPS POST（<c>application/json</c>）。
-        /// </summary>
+        /// <summary>发一个 HTTPS POST（application/json）。</summary>
         /// <remarks>
         /// UC 的 <c>pc-api.uc.cn</c> 与 <c>pan.quark.cn</c> 同源同策：前置 ALB 按 TLS
         /// ClientHello 指纹过滤，.NET 的 SChannel 握手一律被 RST。凡是写操作（删除、
@@ -320,12 +261,7 @@ namespace GeZi.Core.Support
                     throw new IOException("SSL_write 失败: " + Native.ErrText());
 
                 // 🚨🚨 2026-11-01 修复（用户报「UC 网盘无法正常获取文件目录」的真根因）：
-                //    这里原来是硬编码 **65536（64KB）** 上限。
-                //    UC 的 /sharepage/detail 响应在文件多时会超过 64KB
-                //    （实测 64970 字节处被切断），于是 JSON 最后一个字符串没有闭合，
-                //    上层 JavaScriptSerializer 抛「ArgumentException: 传入了未终止的字符串」，
-                //    而 HTTP 状态是 200、code 是 0 —— 表现就是"服务端明明成功，界面却报加载失败"。
-                //    ⇒ 上限提到 16MB（目录响应再大也够），并显式检测是否真被截断。
+                // 而 HTTP 状态是 200、code 是 0 —— 表现就是"服务端明明成功，界面却报加载失败"。
                 byte[] raw = ReadAll(ssl, MaxResponseBytes);
                 var parsed = ParseResponse(raw);
                 // 若读满上限仍未结束，说明响应可能不完整 —— 让上层能看见，而不是静默解析失败。
@@ -341,9 +277,7 @@ namespace GeZi.Core.Support
             }
         }
 
-        /// <summary>
-        /// 建立一条完成握手与证书校验的 TLS 连接。失败时自行释放半成品。
-        /// </summary>
+        /// <summary>建立一条完成握手与证书校验的 TLS 连接。</summary>
         private static void OpenTls(string host, int timeoutMs,
             out IntPtr ctx, out IntPtr ssl, out TcpClient tcp)
         {
@@ -380,14 +314,8 @@ namespace GeZi.Core.Support
                 IntPtr bio = Native.BIO_new_socket(tcp.Client.Handle, Native.BIO_NOCLOSE);
                 Native.SSL_set_bio(ssl, bio, bio);
 
-                // SNI（SSL_set_tlsext_host_name 是宏，这里展开成 SSL_ctrl）
-                IntPtr namePtr = Marshal.StringToHGlobalAnsi(host);
-                try
-                {
-                    Native.SSL_ctrl(ssl, Native.SSL_CTRL_SET_TLSEXT_HOSTNAME,
-                        Native.TLSEXT_NAMETYPE_host_name, namePtr);
-                }
-                finally { Marshal.FreeHGlobal(namePtr); }
+                // SNI：BoringSSL 直接导出 SSL_set_tlsext_host_name（OpenSSL 里它只是宏）。
+                Native.SSL_set_tlsext_host_name(ssl, host);
 
                 // 主机名校验：只验链不验主机名，等于允许“任意受信任证书”冒充 pan.quark.cn。
                 if (Native.SSL_set1_host(ssl, host) != 1)
@@ -428,25 +356,23 @@ namespace GeZi.Core.Support
             /// <summary>响应头原文。</summary>
             public string RawHeaders = "";
 
-            /// <summary>响应头里 <c>Content-Length</c> 的值（没有则为 -1）。</summary>
+            /// <summary>响应头里 Content-Length 的值（没有则为 -1）。</summary>
             public long ContentLength = -1;
 
-            /// <summary>响应头里 <c>Content-Range</c> 的起点（没有则为 -1）。</summary>
+            /// <summary>响应头里 Content-Range 的起点（没有则为 -1）。</summary>
             public long ContentRangeStart = -1;
 
-            /// <summary>响应头里 <c>Content-Range</c> 的资源总长（没有则为 -1）。</summary>
+            /// <summary>响应头里 Content-Range 的资源总长（没有则为 -1）。</summary>
             public long ContentRangeTotal = -1;
 
             /// <summary>实际写入目标流的字节数。</summary>
             public long Written;
 
-            /// <summary>读到的字节超过了 <c>maxBytes</c>（说明服务端没按 Range 截断）。</summary>
+            /// <summary>读到的字节超过了 maxBytes（说明服务端没按 Range 截断）。</summary>
             public bool Truncated;
         }
 
-        /// <summary>
-        /// 走 OpenSSL 通道下载一段字节，边读边写入 <paramref name="output"/>，不整包进内存。
-        /// </summary>
+        /// <summary>走 OpenSSL 通道下载一段字节，边读边写入 ，不整包进内存。</summary>
         /// <remarks>
         /// UC 的下载 CDN <c>dl-pc-sz-cf.pds.uc.cn</c> 与 <c>pc-api.uc.cn</c> 同策：按 TLS
         /// ClientHello 指纹过滤，Windows 自带的 SChannel 一律回
@@ -455,12 +381,12 @@ namespace GeZi.Core.Support
         /// 下载必须走这里，不能走 <see cref="System.Net.Http.HttpClient"/>。
         /// </remarks>
         /// <param name="host">主机名（同时用作 SNI 与 Host 头）。</param>
-        /// <param name="pathAndQuery">以 <c>/</c> 开头的路径 + 查询串。</param>
+        /// <param name="pathAndQuery">以 / 开头的路径 + 查询串。</param>
         /// <param name="headers">额外请求头（必须含 Range 才叫分片）。</param>
         /// <param name="maxBytes">本次最多读取多少字节（即分片长度）。</param>
         /// <param name="output">写入目标（通常是已定位到分片起点的文件流）。</param>
         /// <param name="timeoutMs">连接超时。</param>
-        /// <param name="readTimeoutMs">单次读超时；&lt;=0 时沿用 <paramref name="timeoutMs"/>。</param>
+        /// <param name="readTimeoutMs">单次读超时；&lt;=0 时沿用 。</param>
         public static StreamResult DownloadTo(string host, string pathAndQuery,
             IDictionary<string, string> headers, long maxBytes, Stream output,
             int timeoutMs, int readTimeoutMs = 0)
@@ -487,7 +413,8 @@ namespace GeZi.Core.Support
                     throw new IOException("SSL_write 失败: " + Native.ErrText());
 
                 var result = new StreamResult();
-                byte[] buf = new byte[65536];
+                // 2026-12-20：响应头 8 KiB 足够（超长会继续循环读），原 64 KiB 是每连接的净浪费。
+                byte[] buf = new byte[8192];
 
                 // ---- 1. 先读响应头（直到 \r\n\r\n），头部上限 64 KiB ----
                 var headerBuf = new MemoryStream();
@@ -555,10 +482,7 @@ namespace GeZi.Core.Support
 
         // ---------------- 分片流式通道（供下载引擎的 IChunkTransport 使用） ----------------
 
-        /// <summary>
-        /// 一个已经握手、发完请求、读完响应头的只读流；每次 <see cref="Read"/> 直接从 SSL 连接读，
-        /// 不把整个分片先攒进内存。给 bezzad 那类"按 Range 拿 Stream 再自己 Read"的引擎用。
-        /// </summary>
+        /// <summary>一个已经握手、发完请求、读完响应头的只读流；每次 直接从 SSL 连接读， 不把整个分片先攒进内存。</summary>
         /// <remarks>
         /// 与 <see cref="DownloadTo"/> 的区别：那个是"一次调用读完一段写进目标流"，
         /// 这个是"交出一个 Stream，由调用方决定读多少、什么时候停"，因此支持引擎侧
@@ -578,17 +502,6 @@ namespace GeZi.Core.Support
             private int _disposeOnce;
 
             // 🚨 2026-10-25 修「下 UC 大文件突然闪退」：
-            //    原来是 Dispose 里 _tcp.Close() 之后**立刻** SSL_free，
-            //    而此刻另一个线程可能正卡在 SSL_read 里面还没返回。
-            //    socket 关闭只是让 SSL_read 尽快出错，**不保证读线程已经离开
-            //    libssl 内部代码**；SSL_free 一执行，读线程再碰那块内存就是
-            //    use-after-free → 原生访问违规（0xC0000005）→ 托管层 catch 不到
-            //    → 进程直接消失（事件日志里栈顶就是 SSL_read）。
-            //    片数越多、抢占越频繁（UC 大文件必然如此）命中率越高。
-            //
-            // 修法：引用计数。读线程进 SSL_read 前 _readers++，出来后 --；
-            //    Dispose 只置「待释放」标记，最后一个退出的读线程负责真正 free。
-            //    这样 SSL_free 永远不可能和 SSL_read 并发，也不用任何锁阻塞取消。
             private int _readers;
             private int _freePending;
             private int _freeOnce;
@@ -599,16 +512,16 @@ namespace GeZi.Core.Support
             /// <summary>响应头原文。</summary>
             public string RawHeaders { get; private set; }
 
-            /// <summary><c>Content-Range</c> 起点（没有则 -1）。</summary>
+            /// <summary>Content-Range 起点（没有则 -1）。</summary>
             public long ContentRangeStart { get; private set; }
 
-            /// <summary><c>Content-Range</c> 里的资源总长（没有则 -1）。</summary>
+            /// <summary>Content-Range 里的资源总长（没有则 -1）。</summary>
             public long ContentRangeTotal { get; private set; }
 
-            /// <summary>响应头里的 <c>ETag</c>（没有则 null）。</summary>
+            /// <summary>响应头里的 ETag（没有则 null）。</summary>
             public string ETag { get; private set; }
 
-            /// <summary>响应头里的 <c>Last-Modified</c>（没有则 null）。</summary>
+            /// <summary>响应头里的 Last-Modified（没有则 null）。</summary>
             public string LastModified { get; private set; }
 
             internal OpenChunkStream(IntPtr ctx, IntPtr ssl, TcpClient tcp,
@@ -668,8 +581,7 @@ namespace GeZi.Core.Support
                 if (_remaining > 0 && want > _remaining) want = (int)_remaining;
 
                 // 🚨 登记「我正在用原生句柄」，Dispose 看到 _readers > 0 就不会 free。
-                //    自增**必须**在检查 _disposed 之前：否则 Dispose 可能正好在
-                //    「检查通过」与「自增」之间读到 0 而释放句柄 → 这里拿到悬空指针。
+                // 自增**必须**在检查 _disposed 之前：否则 Dispose 可能正好在
                 Interlocked.Increment(ref _readers);
                 try
                 {
@@ -691,12 +603,7 @@ namespace GeZi.Core.Support
                     if (err == 6)
                     {
                         // 🚨🚨 2026-11-14 修「结尾卡 99%、重启续传才恢复」：
-                        //   对端优雅关闭（FIN）时，若本片字节还没读完（_remaining > 0），
-                        //   那是「提前断开」，不能伪装成正常 EOF return 0 ——
-                        //   否则半截 chunk 静默返回、脱离队列，worker 空转死锁（卡 99%）。
-                        //   只有 _remaining <= 0（真的读满，或未限上界的单片）才 return 0。
-                        //   ⚠️ 消息必须含「连接已关闭」：ExceptionHelper.IsTransportIo 认这个
-                        //      关键字，IOException 才能走「可重试」路径而不是被判死。
+                        // 那是「提前断开」，不能伪装成正常 EOF return 0 ——
                         if (_remaining > 0)
                             throw new IOException("连接已关闭（提前 EOF），本分片还剩 " + _remaining + " 字节未读完");
                         return 0;
@@ -719,22 +626,7 @@ namespace GeZi.Core.Support
             public override void SetLength(long value) { throw new NotSupportedException(); }
             public override void Write(byte[] buffer, int offset, int count) { throw new NotSupportedException(); }
 
-            /// <summary>
-            /// 同步读的异步包装。
-            ///
-            /// **为什么必须重写**：<c>SSL_read</c> 本身就是阻塞调用，而 .NET Framework 4.8 里
-            /// <see cref="Stream.ReadAsync(byte[],int,int,CancellationToken)"/> 的默认实现会走
-            /// <c>BeginRead/EndRead</c> → 基类用 <c>Task.Run</c> 把同步 <c>Read</c> 丢到线程池。
-            /// 一个 186MB 的文件按 8~16KB 一次读，就是 **2 万多次线程池调度**，
-            /// 每次还伴随 bezzad 那边新建 <c>CancellationTokenSource</c> 与注册回调 ——
-            /// 实测把每连接吞吐从 168 KB/s 压到 28 KB/s（2.69 MB/s → 0.90 MB/s）。
-            ///
-            /// 这里直接在当前线程同步读、返回已完成的 Task。调用链
-            /// （<c>OpenSslChunkTransport</c> 已用 <c>Task.Run</c> 隔离）本来就在线程池线程上，
-            /// 因此不会阻塞 UI；效果等价于自研引擎「每个 worker 一条线程同步读」的模型。
-            /// 取消语义不变：连接被 <see cref="Dispose"/> 打断时 <see cref="Read"/> 抛
-            /// <c>ObjectDisposedException</c>，bezzad 据此识别读超时并重试。
-            /// </summary>
+            /// <summary>同步读的异步包装。</summary>
             public override Task<int> ReadAsync(byte[] buffer, int offset, int count,
                 CancellationToken cancellationToken)
             {
@@ -757,19 +649,7 @@ namespace GeZi.Core.Support
                 }
             }
 
-            /// <summary>
-            /// 关闭连接。**必须幂等** —— 这条流会被多层包装各释放一次：
-            /// <c>ThrottledStream.Dispose</c> → <c>_baseStream.Close()</c>，
-            /// 外层 <c>ChunkResponse.Dispose</c> → <c>Stream.Dispose()</c>，
-            /// 还有 bezzad 的取消注册 <c>cancelToken.Register(stream.Close)</c>。
-            /// 2026-10-24 实测踩到：原实现直接 <c>SSL_free(_ssl)</c> 且不置零，
-            /// 第二次进入就是 **double free** —— 进程以 0xC0000374（堆损坏）
-            /// 或 0xC0000005（访问冲突）直接崩，托管层 catch 不到，表现为
-            /// 「下到 10% 突然消失」且没有任何异常文本。
-            /// 片数越多（adaptive 256 片）释放路径越频繁，越容易命中。
-            /// 所以这里用 Interlocked 抢一个一次性标记，谁先到谁真正释放，
-            /// 并把句柄置零，后续调用直接返回。
-            /// </summary>
+            /// <summary>关闭连接。</summary>
             protected override void Dispose(bool disposing)
             {
                 if (Interlocked.Exchange(ref _disposeOnce, 1) != 0)
@@ -780,8 +660,6 @@ namespace GeZi.Core.Support
                 // 先断 socket：把卡在 SSL_read 里的线程尽快踢出来。
                 try { if (_tcp != null) { _tcp.Close(); _tcp = null; } } catch { }
 
-                // 再登记「待释放」。此刻如果还有读线程在 SSL_read 里，
-                // 由最后一个退出的那个负责 free（见 Read 的 finally）——
                 // 绝不在这里直接 SSL_free，那正是闪退的根因。
                 Interlocked.Exchange(ref _freePending, 1);
                 if (Volatile.Read(ref _readers) == 0)
@@ -791,11 +669,7 @@ namespace GeZi.Core.Support
             }
 
 
-            /// <summary>
-            /// 真正释放原生句柄。**幂等**：Read 的 finally 与 Dispose 都可能调到这里，
-            /// 靠 <c>_freeOnce</c> 保证只生效一次。
-            /// ⚠️ 必须先 <c>SSL_free</c> 再 <c>SSL_CTX_free</c> —— 顺序反了同样是悬空指针。
-            /// </summary>
+            /// <summary>真正释放原生句柄。**幂等**：Read 的 finally 与 Dispose 都可能调到这里， 靠 _freeOnce 保证只生效一次。</summary>
             private void FreeNative()
             {
                 if (Interlocked.Exchange(ref _freeOnce, 1) != 0)
@@ -816,14 +690,12 @@ namespace GeZi.Core.Support
             }
         }
 
-        /// <summary>
-        /// 走 OpenSSL 打开一个 Range 请求，返回可逐块读取的流（响应头已解析完毕）。
-        /// </summary>
+        /// <summary>走 OpenSSL 打开一个 Range 请求，返回可逐块读取的流（响应头已解析完毕）。</summary>
         /// <param name="host">主机名（同时用作 SNI 与 Host 头）。</param>
-        /// <param name="pathAndQuery">以 <c>/</c> 开头的路径 + 查询串。</param>
+        /// <param name="pathAndQuery">以 / 开头的路径 + 查询串。</param>
         /// <param name="headers">额外请求头（Range 必填）。</param>
         /// <param name="timeoutMs">连接超时。</param>
-        /// <param name="readTimeoutMs">单次读超时；&lt;=0 时沿用 <paramref name="timeoutMs"/>。</param>
+        /// <param name="readTimeoutMs">单次读超时；&lt;=0 时沿用 。</param>
         /// <param name="expectedBytes">期望字节数；&gt;0 时读到这么多即 EOF，&lt;=0 时读到对端关闭。</param>
         public static OpenChunkStream OpenChunk(string host, string pathAndQuery,
             IDictionary<string, string> headers, int timeoutMs, int readTimeoutMs = 0,
@@ -1145,9 +1017,6 @@ namespace GeZi.Core.Support
             public const int BIO_NOCLOSE = 0;
 
             [DllImport(SslDll, CallingConvention = CallingConvention.Cdecl)]
-            public static extern long OPENSSL_init_ssl(long opts, IntPtr settings);
-
-            [DllImport(SslDll, CallingConvention = CallingConvention.Cdecl)]
             public static extern IntPtr TLS_client_method();
 
             [DllImport(SslDll, CallingConvention = CallingConvention.Cdecl)]
@@ -1174,8 +1043,8 @@ namespace GeZi.Core.Support
             [DllImport(SslDll, CallingConvention = CallingConvention.Cdecl)]
             public static extern void SSL_set_bio(IntPtr ssl, IntPtr rbio, IntPtr wbio);
 
-            [DllImport(SslDll, CallingConvention = CallingConvention.Cdecl)]
-            public static extern long SSL_ctrl(IntPtr ssl, int cmd, long larg, IntPtr parg);
+            [DllImport(SslDll, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+            public static extern int SSL_set_tlsext_host_name(IntPtr ssl, string name);
 
             [DllImport(SslDll, CallingConvention = CallingConvention.Cdecl)]
             public static extern int SSL_connect(IntPtr ssl);
@@ -1186,7 +1055,7 @@ namespace GeZi.Core.Support
             [DllImport(SslDll, CallingConvention = CallingConvention.Cdecl)]
             public static extern long SSL_get_verify_result(IntPtr ssl);
 
-            [DllImport(SslDll, CallingConvention = CallingConvention.Cdecl)]
+            [DllImport(CryptoDll, CallingConvention = CallingConvention.Cdecl)]
             public static extern IntPtr X509_verify_cert_error_string(long verifyResult);
 
             public static string VerifyErrorText(long verifyResult)

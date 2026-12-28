@@ -1,15 +1,4 @@
 // GeZi —— 多网盘下载器 (Multi-cloud downloader)
-// Copyright (C) 2026  Yi Yuan
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU Affero General Public License for more details.
-// You should have received a copy of the GNU Affero General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
 using System;
 using System.Windows;
@@ -19,39 +8,25 @@ using System.Windows.Threading;
 
 namespace GeZi
 {
-    /// <summary>
-    /// 左下角「小贴士」：一行短提示，定时轮换，可一次性关闭。
-    /// <para>
-    /// 2026-12-06（用户要求）：原来那里固定两行「键帽 + 说明」（Shift 多选 / 右键免转存），
-    /// 永远只讲这两件事。改成小贴士后每次换一条，能覆盖更多功能。
-    /// </para>
-    /// <para>
-    /// 做法参照各家成熟产品的「Did you know / Tip」模式：
-    /// 低频（12 秒）、一行、可关闭并记住、hover 时暂停轮换、不用弹窗不抢焦点。
-    /// 关掉之后写进配置，重启也不再出现 —— 提示只应帮到人，不该成为噪音。
-    /// </para>
-    /// </summary>
+    /// <summary>左下角「小贴士」：一行短提示，定时轮换，可一次性关闭。</summary>
     public partial class MainWindow
     {
-        /// <summary>
-        /// 提示内容。每条都必须是**本软件真实支持**的操作，不能写没有的功能。
-        /// 新增时保持「一句话、能直接照着做」。
-        /// </summary>
+        /// <summary>提示内容。每条都必须是**本软件真实支持**的操作，不能写没有的功能。</summary>
         private static readonly string[] Tips =
         {
             "提取码左边有「识别二维码」，可把分享二维码图片转成链接",
             "按住 Shift 可多选文件",
-            "文件上点右键可免转存下载（夸克 / UC）",
+            "文件上点右键可免转下载（夸克 / UC / 移动 / 115网盘）",
             "「获取直链」可导出 aria2c / curl 命令，交给别的下载器",
             "设置页「播放器」检测到 VLC 后，就能边下边看",
             "机械盘上下载时，并发会自动降到推荐值",
             "开启「链接池」可对大文件预取多条直链、分摊连接",
             "收藏的链接下次点一下就能重新解析",
-            "下载历史里右键可删除任务，并顺手清理云盘转存副本",
             "「最小化到托盘」后下载不会中断",
-            "四家网盘的并发数可以分别设置",
+            "八家网盘的并发数可以分别设置",
             "开启严格校验后，下载完成会做全量哈希比对",
             "直链失效时会自动换链，不用手动重试",
+            "线程并非越多越好，适合的才是最好的",
         };
 
         private DispatcherTimer _tipTimer;
@@ -64,7 +39,7 @@ namespace GeZi
 
             if (TipDots != null)
             {
-                // 进度点：12 条提示在轮换，当前那条用主色，其余淡下去。
+                // 进度点：13 条提示在轮换，当前那条用主色，其余淡下去。
                 // 没有它的话，人只看到一句话就关掉了，永远不知道后面还有内容。
                 TipDots.Children.Clear();
                 for (int i = 0; i < Tips.Length; i++)
@@ -107,7 +82,7 @@ namespace GeZi
             TipHost.MouseLeave += (s, e) => { if (_tipTimer != null) _tipTimer.Start(); };
 
             // 2026-12-06（用户要求）：轮换间隔 45 秒 → 12 秒。
-            // 12 条内容 × 12 秒 = 两分半走完一轮，既能读到，也不至于等太久。
+            // 13 条内容 × 12 秒 = 两分半多走完一轮，既能读到，也不至于等太久。
             _tipTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(12) };
             _tipTimer.Tick += (s, e) => ShowNextTip();
             _tipTimer.Start();
@@ -141,7 +116,7 @@ namespace GeZi
                     // 也让人一眼看出进度在一格格走。
                     dot.Width = 14;
                     dot.Opacity = 1.0;
-                    dot.SetResourceReference(Border.BackgroundProperty, "PrimaryBrush");
+                    dot.SetResourceReference(Border.BackgroundProperty, "TextPrimaryBrush");
                 }
                 else
                 {

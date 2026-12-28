@@ -15,16 +15,10 @@ public class ConcurrentStream : TaskStateManagement, IDisposable
     private string _path;
     private CancellationTokenSource _watcherCancelSource;
 
-    /// <summary>
-    /// 保护 <see cref="_stream"/> 的「定位 + 写」与「Flush」互斥。
-    /// FileStream 明确不是线程安全的，而 Watcher 线程写盘、续传保存线程刷盘是并发的。
-    /// </summary>
+    /// <summary>保护 的「定位 + 写」与「Flush」互斥。</summary>
     private readonly object _streamLock = new object();
 
-    /// <summary>
-    /// 「刷盘等满 30 秒被强制放行」的累计次数。只用于日志节流与汇报（见 <see cref="FlushAsync"/>）：
-    /// 一块濒死的盘能把这条警告刷出上百条，把真正有用的行淹掉。
-    /// </summary>
+    /// <summary>「刷盘等满 30 秒被强制放行」的累计次数。</summary>
     private int _forcedFlushCount;
 
     public string Path
@@ -108,14 +102,7 @@ public class ConcurrentStream : TaskStateManagement, IDisposable
     {
         _path = filename;
         // 🚨 大缓冲 + RandomAccess 是必须的（2026-10-24 实测）。
-        // 原实现用默认 4KB 缓冲、无 FileOptions：多个 worker 并发乱序写同一文件时，
-        // 每一次 Seek 都会让 4KB 缓冲失效并触发一次真实磁盘/页缓存往返，
-        // 于是吞吐随并发数**反向崩塌**：
-        //   16 线程 → 5.0 MB/s，32 线程 → 1.73 MB/s（自研引擎同期稳定 10 MB/s）。
-        // 1MB 缓冲让相邻分片的写合并成一次大写入；RandomAccess 提示系统这是随机偏移
-        // 写、不要做顺序预读，减少无用 I/O。
         // 🚨 FileShare.Delete 不能省（项目红线）：否则下载中途取消时，
-        // 目标文件被这个句柄占着，Delete 必失败 → 只能退化成重启后删除。
         _stream = SafeFileStream.Open(filename, FileMode.OpenOrCreate, FileAccess.ReadWrite,
             FileShare.Read | FileShare.Delete, 1024 * 1024, FileOptions.RandomAccess);
 
@@ -139,21 +126,7 @@ public class ConcurrentStream : TaskStateManagement, IDisposable
         task.Unwrap();
     }
 
-    /// <summary>
-    /// 打开一个**独立的只读流**，用于边下边看与内容校验。
-    ///
-    /// <para>
-    /// 🚨 2026-10-24 修的真 bug：原实现是
-    /// <c>Seek(0, SeekOrigin.Begin); return _stream;</c> —— 它返回的是写入端那**同一个**
-    /// <c>_stream</c>，还顺手把它的 Position 归零。
-    /// 而 Watcher 线程正用「<c>Seek(pos, Begin)</c> + <c>_stream.WriteAsync</c>」写盘，
-    /// 两个线程共用同一个 Position：读者一把 Position 改成 0，
-    /// Watcher 接下来那次写就会**落在文件开头**而不是目标偏移，
-    /// 表现为「文件长度对、内容错一块」，且随机复现（取决于读写交错时机）。
-    /// 边下边看时播放器就是这么读的，所以生产里一定会踩到。
-    /// 实测：共写模式 3 次里坏 2 次，每次约一个 16KB packet。
-    /// </para>
-    /// </summary>
+    /// <summary>打开一个**独立的只读流**，用于边下边看与内容校验。</summary>
     public Stream OpenRead()
     {
         if (_stream is MemoryStream mem)
@@ -197,10 +170,6 @@ public class ConcurrentStream : TaskStateManagement, IDisposable
             throw Exception;
 
         // 🚨 2026-11-21：这里必须拷贝。
-        //   调用方（ChunkDownloader）会复用同一个读缓冲，而 Packet 是异步消费的 ——
-        //   不拷贝的话，Watcher 还没写完，下一轮读取就把数据覆盖了，文件内容会错。
-        //   顺序写存储（SequentialFileStorage）一直是这么做的，共写这边漏了。
-        //   拷贝从池里借，Packet.Dispose 时归还，热路径上几乎不再产生 GC 垃圾。
         byte[] copy = GeZi.Core.Support.ByteArrayPool.Rent(length);
         Buffer.BlockCopy(bytes, 0, copy, 0, length);
 
@@ -231,10 +200,6 @@ public class ConcurrentStream : TaskStateManagement, IDisposable
             while (!_watcherCancelSource.IsCancellationRequested)
             {
                 // 🚨 2026-10-28 新增：暂停时**不要把已缓冲的数据继续落盘**。
-                // 原来 Pause() 只让 worker 停止从网络读，而 Watcher 线程毫不知情，
-                // 会继续把队列里最多 16 MB 的 packet 全部写进磁盘 ——
-                // 用户看到的就是「点了暂停，磁盘灯还在狂闪、文件还在变大」。
-                // 放在取包**之前**等，这样暂停时手里不攥着任何一批数据。
                 await WaitWhileWritePausedAsync().ConfigureAwait(false);
 
                 bool got = await _inputBuffer
@@ -247,12 +212,6 @@ public class ConcurrentStream : TaskStateManagement, IDisposable
                 try
                 {
                     // 🚨🚨 2026-11-03 修「暂停后文件还在变大」（用户实测确认无效）：
-                    //   原来闸门只在**取包之前**等（上面那句），
-                    //   而「已经取出 batch、正在写」的窗口内暂停是**拦不住**的 ——
-                    //   这一批（最多 16 MB / 64 个 packet）照样全部写进磁盘。
-                    //   16 MB 在 26 MB/s 下约 0.6 秒，用户看到的就是「点了暂停文件还在涨」。
-                    //   ⇒ 写之前**再等一次闸门**：暂停时把已取出的这批留在内存里，
-                    //      恢复后接着写，不丢包也不重复写。
                     await WaitWhileWritePausedAsync().ConfigureAwait(false);
                     await WriteBatchOnFile(batch).ConfigureAwait(false);
                 }
@@ -268,8 +227,6 @@ public class ConcurrentStream : TaskStateManagement, IDisposable
         catch (Exception ex) when (ex is TaskCanceledException || ex is OperationCanceledException)
         {
             // 收尾时 Watcher 被取消是**正常流程**（下载已结束，队列该退了）。
-            // 原来这里打 LogError，日志里出现红字「已取消该操作」，
-            // 用户以为下载出错 —— 实际上那一条恰恰代表一切正常。
             Logger?.LogDebug("ConcurrentStream: 写线程已退出（" + ex.GetType().Name + "）");
             CancelState();
         }
@@ -282,11 +239,6 @@ public class ConcurrentStream : TaskStateManagement, IDisposable
         finally
         {
             // 🚨 2026-10-25 修的真 bug：Watcher 一旦退出（异常或取消），
-            // 就没有任何线程会再调 NotifyBatchConsumed() → ResumeAddingIfEmpty()。
-            // 而 _flushBlocker / _addingBlocker 只在「队列恰好空」时才会被恢复，
-            // 于是生产端永久卡在 TryAdd、FlushAsync 永久卡在 WaitToComplete，
-            // 界面表现为「100% + 只剩 1 个连接 + 永远停在正在写入磁盘」。
-            // 退出前无条件放行：异常场景本来就该抛错，不该顺带把进程拖成假死。
             _inputBuffer.ForceResume();
             await Task.Yield();
         }
@@ -295,16 +247,10 @@ public class ConcurrentStream : TaskStateManagement, IDisposable
     /// <summary>一批最多攒多少个 packet（默认值）。</summary>
     private const int DefaultBatchMaxCount = 64;
 
-    /// <summary>
-    /// 写盘闸门：<c>IsSet</c> = 允许写（默认），<c>Reset</c> = 暂停写。
-    /// <para>
-    /// 暂停语义：Watcher 在**取包之前**等这个闸门，所以暂停时队列里积压的数据原封不动留着，
-    /// 恢复后接着写，不会丢包、也不会重复写。
-    /// </para>
-    /// </summary>
+    /// <summary>写盘闸门：IsSet = 允许写（默认），Reset = 暂停写。</summary>
     private readonly ManualResetEventSlim _writeGate = new ManualResetEventSlim(true);
 
-    /// <summary>暂停写盘（worker 仍在跑时由 <c>DownloadService.Pause()</c> 调）。</summary>
+    /// <summary>暂停写盘（worker 仍在跑时由 DownloadService.Pause() 调）。</summary>
     public void PauseWrites()
     {
         try { _writeGate.Reset(); } catch { /* 暂停闸门可能已随流释放（ObjectDisposedException）；暂停语义由 PauseToken 保证，不能因为闸门没了让暂停失败。 */ }
@@ -319,14 +265,7 @@ public class ConcurrentStream : TaskStateManagement, IDisposable
     /// <summary>当前是否处于「暂停写盘」状态。</summary>
     public bool WritesPaused => !_writeGate.IsSet;
 
-    /// <summary>
-    /// 等待写盘闸门打开。
-    /// <para>
-    /// 🚨 必须能被取消/强制放行：否则用户「暂停后又取消下载」时，
-    /// Watcher 会永远卡在这里，收尾的 <see cref="FlushAsync"/> 也就永远不返回 ——
-    /// 那正是历史上出现过的「停在正在写入磁盘、只能杀进程」。
-    /// </para>
-    /// </summary>
+    /// <summary>等待写盘闸门打开。 🚨 必须能被取消/强制放行：否则用户「暂停后又取消下载」时， Watcher 会永远卡在这里，收尾的 也就永远不返回 —— 那正是历史上出现过的「停在正在写入磁盘、只能杀进程」。</summary>
     private async Task WaitWhileWritePausedAsync()
     {
         while (!_writeGate.IsSet)
@@ -346,32 +285,16 @@ public class ConcurrentStream : TaskStateManagement, IDisposable
         }
     }
 
-    /// <summary>
-    /// 一批最多攒多少字节（默认值）。
-    /// 16 MB —— 与 aria2 的 <c>--disk-cache</c> 默认值、libtorrent 的
-    /// <c>coalesce_writes</c> 窗口齐平。攒得越多，排序后越容易拼成更长的连续段，
-    /// 机械盘上每批的磁头寻道次数就越少（4 MB 时约 8~16 段，16 MB 时能压到 2~4 段）。
-    /// 代价是每任务最多多占 16 MB 内存（并发 3 任务 = 48 MB，可接受）。
-    /// </summary>
+    /// <summary>一批最多攒多少字节（默认值）。</summary>
     private const long DefaultBatchMaxBytes = 16L * 1024 * 1024;
 
-    /// <summary>
-    /// 一批最多攒多少个 packet。
-    ///
-    /// <para>
-    /// 🚨 2026-10-24 补：原来这是 <c>private const</c> 写死 64，对机械盘是硬伤。
-    /// 512 条连接时，一批 64 个 packet 各来自不同连接、位置完全分散，
-    /// 排序后仍是 64 个孤立段 —— 每 4 MB 就要 64 次寻道（HDD 约 10 ms/次），
-    /// 理论上限只有约 6 MB/s，而且<b>并发越高越糟</b>。
-    /// 机械盘必须把批次放大，让「同一条连接连续读出的多个 64KB」在批内拼成长段。
-    /// </para>
-    /// </summary>
+    /// <summary>一批最多攒多少个 packet。</summary>
     private int _batchMaxCount = DefaultBatchMaxCount;
 
-    /// <summary>一批最多攒多少字节。见 <see cref="_batchMaxCount"/> 的说明。</summary>
+    /// <summary>一批最多攒多少字节。见 的说明。</summary>
     private long _batchMaxBytes = DefaultBatchMaxBytes;
 
-    /// <summary>一批最多攒多少个 packet。0 或负数表示用默认 64。</summary>
+    /// <summary>一批最多攒多少个 packet。</summary>
     public int BatchMaxCount
     {
         get => _batchMaxCount;
@@ -385,22 +308,12 @@ public class ConcurrentStream : TaskStateManagement, IDisposable
         set => _batchMaxBytes = value > 0 ? value : DefaultBatchMaxBytes;
     }
 
-    /// <summary>
-    /// 把一批 packet 按偏移排序后合并写入。
-    ///
-    /// <para>
-    /// <b>为什么必须合并</b>：这是「大厂式」落盘的核心（libtorrent 的
-    /// <c>coalesce_writes</c>、aria2 的 <c>--disk-cache</c> 做的是同一件事）。
-    /// 原来的实现每收到 64KB 就 Seek 一次、写一次 —— 16 条连接交错到达时，
-    /// 磁头在文件的 16 个位置之间反复跳，机械盘上光寻道就能吃掉一半带宽。
-    /// </para>
-    ///
-    /// <para>
-    /// 合并后：同一分片连续读出的若干 64KB 会拼成 1~2MB 的一次写入，
-    /// 寻道次数降低一到两个数量级。注意它<b>不减少</b>随机性（16 条连接
-    /// 仍在 16 个不同位置），只是把「每 64KB 跳一次」变成「每 2MB 跳一次」。
-    /// </para>
-    /// </summary>
+    /// <summary>合并写入的聚合计数（2026-12-20：逐条调试日志刷屏，改为每 5 秒一条汇总）。</summary>
+    private long _mergeBatchCount;
+    private long _mergeBytes;
+    private long _mergeLastLogTicks;
+
+    /// <summary>把一批 packet 按偏移排序后合并写入。</summary>
     private async Task WriteBatchOnFile(List<Packet> batch)
     {
         if (batch.Count == 1)
@@ -435,20 +348,20 @@ public class ConcurrentStream : TaskStateManagement, IDisposable
             }
             else
             {
-                // 把 j-i 块拼成连续区间，按片写出。
-                //
                 // 🚨 2026-12-04（内存优化的主项）：原来这里是 `new byte[segLen]`，
-                //    segLen 最大等于一批的字节上限（16 MB），每批都分配一次 ——
-                //    数组超过 85 KB 就进 LOH，一个 9.5 GB 的下载要分配近 600 次，
-                //    每次都可能触发阻塞式完整 GC（大对象压实），
-                //    用户看到的就是「内存尖峰 + 越下越慢」，典型是机械盘上 64 MB 缓冲。
-                //    改成固定 4 MB 的复用片：Watcher 是独占的 LongRunning 线程、
-                //    也是本方法的唯一调用方，所以一块缓冲可以在这个流上反复用，
-                //    LOH 分配从「每批一次」降到「每流最多一次」，
-                //    同时每 4 MB 才 Seek 一次，合并写减少寻道的收益完全保留。
                 long segLen = segEnd - segStart;
-                Logger?.LogDebug(
-                    $"ConcurrentStream: 合并写入 {j - i} 块 / {segLen} 字节 @ {segStart}");
+                // 2026-12-20：原来每段一条调试日志，高并发下每秒上千行刷屏；改为聚合计数、每 5 秒一条。
+                Interlocked.Increment(ref _mergeBatchCount);
+                Interlocked.Add(ref _mergeBytes, segLen);
+                long nowTicks = Environment.TickCount;
+                long lastTicks = Interlocked.Read(ref _mergeLastLogTicks);
+                if ((nowTicks - lastTicks >= 5000 || nowTicks < lastTicks)
+                    && Interlocked.CompareExchange(ref _mergeLastLogTicks, nowTicks, lastTicks) == lastTicks)
+                {
+                    long n = Interlocked.Exchange(ref _mergeBatchCount, 0);
+                    long b = Interlocked.Exchange(ref _mergeBytes, 0);
+                    Logger?.LogDebug($"ConcurrentStream: 合并写入 {n} 批 / {b} 字节（近 5 秒）");
+                }
 
                 for (long sliceStart = segStart; sliceStart < segEnd; sliceStart += MergeWriteSliceBytes)
                 {
@@ -466,16 +379,13 @@ public class ConcurrentStream : TaskStateManagement, IDisposable
         }
     }
 
-    /// <summary>合并写出的单片上限（见 <see cref="WriteBatchOnFile"/> 里关于 LOH 的说明）。</summary>
+    /// <summary>合并写出的单片上限（见 里关于 LOH 的说明）。</summary>
     private const int MergeWriteSliceBytes = 4 * 1024 * 1024;
 
     /// <summary>复用片的分配粒度：小合并不必每次都占满 4 MB。</summary>
     private const int MergeWriteSliceStep = 256 * 1024;
 
-    /// <summary>
-    /// 合并写出的复用缓冲。只有 Watcher 线程（<see cref="WriteBatchOnFile"/> 的唯一调用方）
-    /// 读写它，所以不需要锁；<see cref="Dispose"/> 时置空，让 4 MB 尽早还给 GC。
-    /// </summary>
+    /// <summary>合并写出的复用缓冲。只有 Watcher 线程（ 的唯一调用方） 读写它，所以不需要锁； 时置空，让 4 MB 尽早还给 GC。</summary>
     private byte[] _mergeSliceBuffer;
 
     private byte[] RentMergeSlice(int size)
@@ -489,13 +399,7 @@ public class ConcurrentStream : TaskStateManagement, IDisposable
         return _mergeSliceBuffer;
     }
 
-    /// <summary>
-    /// 把 batch[from..to) 落在 [sliceStart, sliceStart+sliceLen) 里的字节拷进 <paramref name="dest"/>。
-    /// <para>
-    /// 这一段在集合阶段已经保证首尾相接/重叠、覆盖连续（见 <see cref="WriteBatchOnFile"/>），
-    /// 所以每片都被拼满；块之间的重叠由后写的块覆盖前面的（与顺序写语义一致）。
-    /// </para>
-    /// </summary>
+    /// <summary>把 batch[from..to) 落在 [sliceStart, sliceStart+sliceLen) 里的字节拷进 。</summary>
     internal static void CopyRunSlice(List<Packet> batch, int from, int to,
         long sliceStart, int sliceLen, byte[] dest)
     {
@@ -525,12 +429,7 @@ public class ConcurrentStream : TaskStateManagement, IDisposable
     private async Task WriteSegmentAsync(long position, byte[] data, int offset, int length)
     {
         // 🚨 _stream（FileStream）不是线程安全的，必须把「定位 + 写」和 FlushAsync 串行化。
-        // 2026-10-24 实测：续传保存器每 3 秒调一次 Storage.FlushAsync()，
-        // 而 Watcher 线程同时在写同一个 FileStream 的 1MB 缓冲区 ——
-        // 并发 Flush/Write 会把缓冲区内容写错位置，表现为「长度对、内容错一块」，
-        // 且只在共写模式出现（顺序写模式所有 I/O 都在同一把 _gate 锁里）。
         // 锁内不能有 await（Monitor 不能跨 await），所以这里改成同步写：
-        // Watcher 本来就是独占的 LongRunning 线程，同步写反而更快。
         lock (_streamLock)
         {
             _stream.Seek(position, SeekOrigin.Begin);
@@ -567,53 +466,26 @@ public class ConcurrentStream : TaskStateManagement, IDisposable
     /// <summary>刷盘等待上限（毫秒）。超过就强制放行并告警，绝不无限等。</summary>
     private const int FlushTimeoutMs = 30000;
 
-    /// <summary>
-    /// 刷盘。
-    /// <para>
-    /// 🚨🚨 2026-11-03 重大修正：原来这个方法**开头无条件 <c>ResumeWrites()</c>** ——
-    /// 而它被续传保存器**每 3 秒**调一次。后果是：
-    /// 用户点暂停 → 3 秒内这个 FlushAsync 就把闸门**强行打开** →
-    /// Watcher 继续写盘 → 文件继续变大。**暂停在 3 秒内必然失效。**
-    /// 这才是「暂停确实无效」的真正根因。
-    /// </para>
-    /// <para>
-    /// 现在区分两种语义：
-    /// <list type="bullet">
-    /// <item><c>force: false</c>（默认，周期刷盘）—— 暂停时**直接跳过**，不碰闸门。
-    ///       数据留在内存/OS 缓冲里，恢复后由下一次 Flush 落盘，不会丢。</item>
-    /// <item><c>force: true</c>（收尾/取消/完成）—— 先放行闸门再排空，
-    ///       保证「暂停 → 取消下载」时 Watcher 不会卡死、最后一次刷盘不漏。</item>
-    /// </list>
-    /// </para>
-    /// </summary>
+    /// <summary>刷盘。 🚨🚨 2026-11-03 重大修正：原来这个方法**开头无条件 ResumeWrites()** —— 而它被续传保存器**每 3 秒**调一次。</summary>
     public async Task<bool> FlushAsync(bool force = false)
     {
-        // 周期刷盘遇到暂停：什么都不做，直接返回。
         // ⚠️ 绝不能在这里 ResumeWrites() —— 那等于把用户的暂停操作作废。
-        // 返回 false 而不是 true：队列没排空，这时候拍下来的续传点不可信。
         if (!force && WritesPaused)
             return false;
 
         // 收尾刷盘必须先放行写盘闸门。
         // 否则「用户暂停 → 取消下载」时 Watcher 卡在 WaitWhileWritePausedAsync，
-        // 队列永远不排空，下面的 WaitToComplete 只能等满 30 秒超时。
         if (force)
             ResumeWrites();
 
         // 🚨 2026-10-25：原来这里是无超时的 await _inputBuffer.WaitToComplete()。
-        // 只要 Watcher 因为任何原因退出（写盘抛 IOException、文件被删、磁盘错误），
-        // _flushBlocker 就永久停在 Paused，这个 await 也就永久不返回 ——
-        // 用户看到的是「100% + 停在正在写入磁盘」，只能杀进程。
-        // 正常情况这一步只要几十毫秒（16MB 写合并窗口），超时只在真出问题时触发。
         bool drained = true;
         Task wait = _inputBuffer.WaitToComplete();
         Task done = await Task.WhenAny(wait, Task.Delay(FlushTimeoutMs)).ConfigureAwait(false);
         if (done != wait)
         {
             // 🚨 2026-11-22 节流：一块濒死/掉线的盘会让每次刷盘都等满 30 秒，
-            // 而续传保存器每 3 秒刷一次 —— 同一条警告实测一轮刷出 215 条，
             // 把真正有用的日志（换链、分片失败、I/O 错误）全淹了。
-            // 行为不变，只在第 1 次和之后每 50 次告警，并把累计次数写进消息。
             int forced = Interlocked.Increment(ref _forcedFlushCount);
             if (forced == 1 || forced % 50 == 0)
             {
@@ -624,9 +496,7 @@ public class ConcurrentStream : TaskStateManagement, IDisposable
             try { await wait.ConfigureAwait(false); } catch { /* 强制放行后队列的异常由下面的 IsFaulted / 超时检查重新抛出（FlushTimeoutException），这里只负责 observe。 */ }
 
             // 🚨 2026-12-03（T07 / 2026-12-04 补 T05）：放行 ≠ 成功。
-            //    超时说明写线程没能在 30 秒内把队列落盘；如果它已经因为 I/O 错误死了，
-            //    这里必须把错误抛出去。否则调用方以为"写完且校验通过"，
-            //    用户看到的是 100% + 文件坏 / 卡在"正在写入磁盘"。
+            // 这里必须把错误抛出去。否则调用方以为"写完且校验通过"，
             if (IsFaulted && Exception != null)
             {
                 throw new FlushTimeoutException(
@@ -634,8 +504,6 @@ public class ConcurrentStream : TaskStateManagement, IDisposable
             }
 
             // 收尾刷盘（force）超时本身就是失败：队列没排空就宣布成功，
-            // 等于把「文件末尾可能缺一段」藏起来。周期刷盘（非 force）仍然只告警 ——
-            // 它每 3 秒一次，慢盘上偶发超时不该把正常下载判死，收尾那一次会兜住。
             if (force)
             {
                 throw new FlushTimeoutException(
@@ -645,7 +513,6 @@ public class ConcurrentStream : TaskStateManagement, IDisposable
 
             // 周期刷盘超时：队列没排空，但也没坏到要判失败。
             // 对调用方来说这是「这次刷盘不能作为续传点的依据」—— 必须让它知道，
-            // 否则快照会把已入队未落盘的字节记成已下载（2026-12-04 修）。
             drained = false;
         }
         else
@@ -665,15 +532,6 @@ public class ConcurrentStream : TaskStateManagement, IDisposable
         return drained;
 
         // 🚨 这里原来有一句 GC.Collect()，2026-10-25 删除。
-        //
-        // 它是 bezzad 上游的遗留：上游只在下载**收尾**时调一次 FlushAsync，
-        // 顺手做一次 GC 回收内存流的缓冲，成本可以忽略。
-        // 但 GeZi 的续传保存器**每 3 秒**调一次 FlushAsync（为了让续传点贴近真实落盘位置），
-        // 于是这句变成了「每 3 秒一次完整 GC」——
-        // 完整 GC 会挂起进程内所有线程（含 256 个下载 worker），
-        // 而且堆越大停顿越久：实测反馈的「越下越慢」正与此吻合。
-        // FlushAsync 的职责是「把数据刷到磁盘」，回收托管内存不是它该干的事，
-        // 交给运行时按需做即可。
     }
 
     public void Dispose()
@@ -682,13 +540,10 @@ public class ConcurrentStream : TaskStateManagement, IDisposable
         {
             _disposed = true;
 
-            // 🚨 先排空队列，再取消 Watcher（2026-10-24 修的真 bug）。
-            // 原实现直接 Cancel：队列里还没被 Watcher 取走的 packet 会被永久丢弃，
-            // 而且 _stream 紧接着被 Dispose —— 表现为「文件长度对、内容缺一块」，
-            // 且是间歇性的（取决于取消瞬间队列里有没有货）。给 30 秒上限防死等。
+            // 的直接原因。正常完成路径在 MarkCompleted 之前已经 FlushAsync(force: true) 排空并校验过
             try
             {
-                _inputBuffer.WaitToComplete().Wait(TimeSpan.FromSeconds(30));
+                _inputBuffer.WaitToComplete().Wait(TimeSpan.FromMilliseconds(500));
             }
             catch
             {
@@ -700,12 +555,7 @@ public class ConcurrentStream : TaskStateManagement, IDisposable
             lock (_streamLock)
             {
                 // 🚨 2026-11-22 修的真崩溃：这里原来只给 Flush 加了 try，**Dispose 是裸的**。
-                // 盘掉线时 Dispose 内部要刷那 1 MB 缓冲 → 抛 IOException「卷被外部更改」→
-                //   ① 异常从 Storage.Dispose 一路冒到下载流程（那一轮的失败被这条盖掉）；
-                //   ② 更致命的是 FileStream.Dispose 抛之前没走到 SuppressFinalize，
-                //      终结器还挂着，下一次 GC 在终结器线程上再抛一次；
-                //      终结器里抛异常无法 catch → AppDomain 终止进程。
-                // 实测就是 00:00:31 / 00:00:35 两次重试各留一个这样的流，00:00:40 崩溃。
+                // ① 异常从 Storage.Dispose 一路冒到下载流程（那一轮的失败被这条盖掉）；
                 SafeFileStream.DisposeQuietly(_stream);
             }
 

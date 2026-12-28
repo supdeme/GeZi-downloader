@@ -9,10 +9,7 @@ using System.Threading.Tasks;
 
 namespace GeZi.DownloadEngine.Framework;
 
-/// <summary>
-/// Represents a thread-safe, ordered collection of objects.
-/// With thread-safe multi-thread adding and single-thread consuming methodology (N producers - 1 consumer)
-/// </summary>
+/// <summary>Represents a thread-safe, ordered collection of objects. With thread-safe multi-thread adding and single-thre…</summary>
 /// <typeparam name="T">Specifies the type of elements in the ConcurrentDictionary.</typeparam>
 /// <remarks>
 [DebuggerTypeProxy(typeof(IReadOnlyCollection<>))]
@@ -22,16 +19,7 @@ internal class ConcurrentPacketBuffer<T> : IReadOnlyCollection<T>, IDisposable w
     private volatile bool _disposed = false;
     private long _bufferSize = long.MaxValue;
 
-    /// <summary>
-    /// 队列里当前排队的字节数（2026-11-19 新增）。
-    ///
-    /// <para>
-    /// 原来的背压判据是 <c>packetSize * Count</c> —— 用「刚入队这一包的大小 × 队列元素个数」，
-    /// 包大小不等时算出来的数没有意义（前一批 4 KB、这一批 64 KB 就会虚高 16 倍），
-    /// 结果是该背压时不背压、不该背压时突然卡住。这里改成真实的字节累加，
-    /// 同时给诊断提供「写队列到底堆了多少」这个关键数字。
-    /// </para>
-    /// </summary>
+    /// <summary>队列里当前排队的字节数（2026-11-19 新增）。</summary>
     private long _queuedBytes;
     protected readonly ILogger _logger;
     protected readonly SemaphoreSlim _queueConsumeLocker = new SemaphoreSlim(0);
@@ -105,40 +93,8 @@ internal class ConcurrentPacketBuffer<T> : IReadOnlyCollection<T>, IDisposable w
         }
     }
 
-    public async Task WaitTryTakeAsync(CancellationToken cancellation, Func<T, Task> callbackTask)
-    {
-        try
-        {
-            await _queueConsumeLocker.WaitAsync(cancellation).ConfigureAwait(false);
-            if (_queue.TryDequeue(out var item) && item != null)
-            {
-                Interlocked.Add(ref _queuedBytes, -item.Length);
-                await callbackTask(item).ConfigureAwait(false);
-            }
-        }
-        finally
-        {
-            ResumeAddingIfEmpty();
-        }
-    }
 
-    /// <summary>
-    /// 一次取走**一批**元素（大厂式写合并的取数端）。
-    ///
-    /// <para>
-    /// 原实现一次只取一个，消费端就得为每 64KB 做一次 Seek + 一次写 ——
-    /// 16 条连接交错到达时，磁盘磁头在 16 个位置之间反复跳，
-    /// 机械盘寻道直接吃掉一半带宽。批量取让消费端能先攒一批、
-    /// 按偏移排序、再把相邻的合并成一次大写入。
-    /// </para>
-    ///
-    /// <para>
-    /// <b>信号量配对</b>：生产者每入队一次就 Release 一次。批量取走 N 个只消耗
-    /// 1 个计数，会留下 N-1 个多余计数。这里在取完后调用
-    /// <see cref="DrainExtraSignalsIfEmpty"/> 把它们消耗掉，
-    /// 否则消费端会在队列已空时被虚假唤醒、空转烧 CPU。
-    /// </para>
-    /// </summary>
+    /// <summary>一次取走**一批**元素（大厂式写合并的取数端）。</summary>
     /// <param name="cancellation">取消令牌</param>
     /// <param name="maxCount">本次最多取多少个</param>
     /// <param name="maxBytes">本次最多取多少字节（超过就不再取，留给下一批）</param>
@@ -168,17 +124,7 @@ internal class ConcurrentPacketBuffer<T> : IReadOnlyCollection<T>, IDisposable w
         return true;
     }
 
-    /// <summary>
-    /// 调用方**写完**一批之后必须调这个，用于恢复「刷新阻塞」和「写入背压」。
-    ///
-    /// <para>
-    /// 🚨 <b>必须放在写入之后，不能放在取包之后</b>（2026-10-24 踩过的真 bug）：
-    /// 这里会把 <c>_flushBlocker</c> 恢复，而 <see cref="WaitToComplete"/>（即
-    /// <c>ConcurrentStream.FlushAsync</c> 等的就是它）一旦被恢复就立即返回。
-    /// 若在取包后立刻恢复，<c>FlushAsync</c> 会在数据还没落盘时就返回，
-    /// 调用方读到的仍是预分配出来的零填充文件 —— 表现是「长度对、内容全 0」。
-    /// </para>
-    /// </summary>
+    /// <summary>调用方**写完**一批之后必须调这个，用于恢复「刷新阻塞」和「写入背压」。</summary>
     public void NotifyBatchConsumed()
     {
         ResumeAddingIfEmpty();
@@ -205,10 +151,7 @@ internal class ConcurrentPacketBuffer<T> : IReadOnlyCollection<T>, IDisposable w
         return true;
     }
 
-    /// <summary>
-    /// 队列已空时，把批量取遗留的多余信号量计数逐个消耗掉。
-    /// 用 <c>Wait(0)</c> 非阻塞尝试，绝不会卡住。
-    /// </summary>
+    /// <summary>队列已空时，把批量取遗留的多余信号量计数逐个消耗掉。</summary>
     private void DrainExtraSignalsIfEmpty()
     {
         while (_queue.IsEmpty)
@@ -236,22 +179,7 @@ internal class ConcurrentPacketBuffer<T> : IReadOnlyCollection<T>, IDisposable w
         }
     }
 
-    /// <summary>
-    /// 强制放行两个闸门（2026-10-25）。
-    ///
-    /// <para>
-    /// <c>_flushBlocker</c> 只在「队列恰好空」时被 <see cref="ResumeAddingIfEmpty"/> 恢复，
-    /// <c>_addingBlocker</c> 同理。一旦消费端（ConcurrentStream.Watcher）异常退出，
-    /// 就再没有人会去恢复它们 —— 生产端永久卡在 <c>TryAdd</c>，
-    /// <c>FlushAsync</c> 永久卡在 <c>WaitToComplete</c>，
-    /// 界面表现为「100% + 1/256 连接 + 永远停在正在写入磁盘」。
-    /// </para>
-    ///
-    /// <para>
-    /// 这个方法给消费端的退出路径和刷盘超时兜底使用：宁可少写几个包（异常场景本来就会报错），
-    /// 也不能让整个下载永久假死。
-    /// </para>
-    /// </summary>
+    /// <summary>强制放行两个闸门（2026-10-25）。</summary>
     public void ForceResume()
     {
         _flushBlocker.Resume();
