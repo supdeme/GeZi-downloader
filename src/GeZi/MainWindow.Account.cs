@@ -130,20 +130,40 @@ namespace GeZi
                     if (x == null)
                         return;
                     string cur = x.PanToken ?? "";
-                    if (!string.IsNullOrEmpty(cur) && cur != _settings.XunleiPanToken)
+                    if (string.IsNullOrEmpty(cur))
+                        return;
+                    string webRt = x.WebRefreshToken ?? "";
+                    string appRt = x.AppRefreshToken ?? "";
+                    bool changed = false;
+                    if (cur != _settings.XunleiPanToken)
                     {
                         _settings.XunleiPanToken = cur;
-                        SettingsStore.Save(_settings);
-                        // 2026-12-26：更新后的 pan_token 同步写账号库（否则重启/切号读账号库旧值 → 续期时好时坏）。
-                        try
-                        {
-                            AccountMirror.MirrorSecret(PanKind.Xunlei, PrimaryKeyOf(PanKind.Xunlei),
-                                GeZi.Core.Support.AccountIdentity.Fingerprint(cur, _settings.XunleiWebSub),
-                                cur);
-                        }
-                        catch { /* 账号库同步失败不影响本次刷新；下次轮换或登录会再写。 */ }
-                        LogDetail("迅雷 pan_token 已更新，已保存。");
+                        changed = true;
                     }
+                    if (!string.IsNullOrEmpty(webRt) && webRt != _settings.XunleiWebRefreshToken)
+                    {
+                        _settings.XunleiWebRefreshToken = webRt;
+                        changed = true;
+                    }
+                    if (!string.IsNullOrEmpty(appRt) && appRt != _settings.XunleiRefreshToken)
+                    {
+                        _settings.XunleiRefreshToken = appRt;
+                        changed = true;
+                    }
+                    if (changed)
+                        SettingsStore.Save(_settings);
+                    // 2026-12-30：无论 settings 是否已由 TokenRenewed 回调更新，都要把最新
+                    // access_token 写回账号库；否则账号库停在旧值，下次启动仍拿旧 token 校验。
+                    // 2027-01-01：refresh_token 同样必须用 provider 当前值写回；旧版只写
+                    // pan_token，随后用 settings 里的旧 refresh_token 覆盖账号库，导致续期后
+                    // 旧 refresh_token 被服务端判「已使用」而登录过期。
+                    try
+                    {
+                        MirrorXunleiSecret(cur, null, webRt, appRt);
+                    }
+                    catch { /* 账号库同步失败不影响本次刷新；下次轮换或登录会再写。 */ }
+                    if (changed)
+                        LogDetail("迅雷 pan_token/refresh_token 已更新，已保存。");
                 }
                 else if (kind == PanKind.PikPak)
                 {
@@ -189,6 +209,66 @@ namespace GeZi
             }
         }
 
+        /// <summary>迅雷账号库记录：把 access_token、网页/账号两套 refresh_token、设备号一起打包，避免账号库只剩短期 token。</summary>
+        private string XunleiArchiveSecret(string accessToken, string deviceId = null,
+            string newWebRefresh = null, string newAppRefresh = null)
+        {
+            if (string.IsNullOrEmpty(accessToken))
+                return "";
+            string dev = !string.IsNullOrEmpty(deviceId) ? deviceId : _settings.XunleiWebDeviceId;
+            string webRt = !string.IsNullOrEmpty(newWebRefresh)
+                ? newWebRefresh : _settings.XunleiWebRefreshToken;
+            string appRt = !string.IsNullOrEmpty(newAppRefresh)
+                ? newAppRefresh : _settings.XunleiRefreshToken;
+            if (string.IsNullOrEmpty(webRt)
+                && string.IsNullOrEmpty(appRt)
+                && string.IsNullOrEmpty(_settings.XunleiWebSub)
+                && string.IsNullOrEmpty(dev)
+                && string.IsNullOrEmpty(_settings.XunleiCaptchaToken))
+                return accessToken;
+            return XunleiProtocol.BuildRecord(accessToken, webRt,
+                _settings.XunleiWebSub, dev, _settings.XunleiCaptchaToken, appRt);
+        }
+
+        /// <summary>把迅雷最新 access_token（必要时连同 refresh_token）写回账号库；传 accountKey 时只写那一行。</summary>
+        private void MirrorXunleiSecret(string accessToken, string accountKey = null,
+            string newWebRefresh = null, string newAppRefresh = null)
+        {
+            if (string.IsNullOrEmpty(accessToken))
+                return;
+            if (!string.IsNullOrEmpty(accountKey))
+            {
+                try
+                {
+                    var p = AccountStore.Get((int)PanKind.Xunlei, accountKey);
+                    if (p != null)
+                    {
+                        string at, rt, sub, dev, cap, appRt;
+                        XunleiProtocol.TryParseRecord(p.Cookie ?? "", out at, out rt, out sub,
+                            out dev, out cap, out appRt);
+                        if (!string.IsNullOrEmpty(newWebRefresh)) rt = newWebRefresh;
+                        if (!string.IsNullOrEmpty(newAppRefresh)) appRt = newAppRefresh;
+                        if (string.IsNullOrEmpty(rt)) rt = _settings.XunleiWebRefreshToken;
+                        if (string.IsNullOrEmpty(appRt)) appRt = _settings.XunleiRefreshToken;
+                        if (string.IsNullOrEmpty(dev)) dev = _settings.XunleiWebDeviceId;
+                        if (string.IsNullOrEmpty(cap)) cap = _settings.XunleiCaptchaToken;
+                        if (string.IsNullOrEmpty(sub)) sub = p.AccountId;
+                        string updated = XunleiProtocol.BuildRecord(accessToken, rt, sub, dev, cap, appRt);
+                        AccountStore.Save(accountKey, p.Nick, updated, (int)PanKind.Xunlei, p.AccountId);
+                        return;
+                    }
+                }
+                catch
+                {
+                    // 行读不到时退回主账号写回
+                }
+            }
+            string secret = XunleiArchiveSecret(accessToken, null, newWebRefresh, newAppRefresh);
+            string key = !string.IsNullOrEmpty(accountKey) ? accountKey : PrimaryKeyOf(PanKind.Xunlei);
+            AccountMirror.MirrorSecret(PanKind.Xunlei, key,
+                GeZi.Core.Support.AccountIdentity.Fingerprint(secret, _settings.XunleiWebSub), secret);
+        }
+
         /// <summary>当前阿里/迅雷账号的**凭证原文**（阿里是 refresh_token，迅雷是 pan_token）。</summary>
         private string OwnProviderToken()
         {
@@ -227,6 +307,19 @@ namespace GeZi
             return AttachXunleiCaptcha(PanProviderRegistry.Create(kind, BuildCredential(kind)));
         }
 
+        /// <summary>2026-12-28：确保迅雷 App 路线有 32 位 hex 设备号（captcha_sign 必须用它）。</summary>
+        private string EnsureXunleiAppDeviceId()
+        {
+            string id = _settings.XunleiDeviceId;
+            if (!XunleiProtocol.IsIdentifier(id))
+            {
+                id = XunleiProtocol.NewIdentifier();
+                _settings.XunleiDeviceId = id;
+                try { SettingsStore.Save(_settings); } catch { /* 保存失败下次仍会生成；本次请求先用这个设备号。 */ }
+            }
+            return id;
+        }
+
         /// <summary>从配置组装八家通用的凭证集合（本文件私有，勿跨文件调用 Tasks.cs 的同构逻辑）。</summary>
         private PanCredential BuildCredential(PanKind kind)
         {
@@ -241,12 +334,18 @@ namespace GeZi
                 AliyunDevicePrivateKey = _settings.AliyunDevicePrivateKey ?? "",
                 PanToken = _settings.XunleiPanToken ?? "",
                 CaptchaToken = _settings.XunleiCaptchaToken ?? "",
-                // deviceid优先网页，次选账号登录。
-                DeviceId = !string.IsNullOrEmpty(_settings.XunleiWebDeviceId)
-                    ? _settings.XunleiWebDeviceId
-                    : (_settings.XunleiDeviceId ?? ""),
+                // 2026-12-31：App token 用账号设备号，网页 token 用网页设备号（两套设备号不能混）。
+                DeviceId = XunleiProtocol.IsAppToken(_settings.XunleiPanToken)
+                    ? EnsureXunleiAppDeviceId()
+                    : (!string.IsNullOrEmpty(_settings.XunleiWebDeviceId)
+                        ? _settings.XunleiWebDeviceId
+                        : (_settings.XunleiDeviceId ?? "")),
+                // 2026-12-30：请求层 401 自动续期需要两套 refresh_token；此前注册表建客户端时
+                // 这两个参数恒为 null，导致 CreateProviderFor 路径遇 401 只能失败。
+                XunleiRefreshToken = _settings.XunleiRefreshToken ?? "",
+                XunleiWebRefreshToken = _settings.XunleiWebRefreshToken ?? "",
                 // 2026-12-27：App 路线 captcha_sign 必须用 32 位 hex 安卓设备号。
-                XunleiAppDeviceId = _settings.XunleiDeviceId ?? "",
+                XunleiAppDeviceId = EnsureXunleiAppDeviceId(),
                 C139Cookie = _settings.C139Cookie ?? "",
                 Pan115Cookie = _settings.Pan115Cookie ?? "",
                 TianyiCookie = _settings.TianyiCookie ?? "",
@@ -281,13 +380,32 @@ namespace GeZi
                     break;
                 case PanKind.Xunlei:
                     {
-                        string at, rt, sub, dev, cap;
-                        if (XunleiProtocol.TryParseRecord(secret, out at, out rt, out sub, out dev, out cap))
+                        string at, rt, sub, dev, cap, appRt;
+                        if (XunleiProtocol.TryParseRecord(secret, out at, out rt, out sub, out dev, out cap, out appRt))
                         {
                             if (!string.IsNullOrEmpty(at))
                                 cred.PanToken = at;
+                            if (!string.IsNullOrEmpty(rt))
+                                cred.XunleiWebRefreshToken = rt;
+                            if (!string.IsNullOrEmpty(appRt))
+                                cred.XunleiRefreshToken = appRt;
+                            if (!string.IsNullOrEmpty(dev))
+                                cred.DeviceId = dev;
+                            if (!string.IsNullOrEmpty(cap))
+                                cred.CaptchaToken = cap;
                         }
-                        else if (!secret.StartsWith("xlrt:", StringComparison.Ordinal))
+                        else if (secret.StartsWith("xlrt:", StringComparison.Ordinal))
+                        {
+                            string xlrt = secret.Substring(5);
+                            if (!string.IsNullOrEmpty(xlrt))
+                            {
+                                if (string.Equals(xlrt, _settings.XunleiWebRefreshToken, StringComparison.Ordinal))
+                                    cred.XunleiWebRefreshToken = xlrt;
+                                else
+                                    cred.XunleiRefreshToken = xlrt;
+                            }
+                        }
+                        else
                         {
                             cred.PanToken = secret;
                         }
@@ -561,6 +679,17 @@ namespace GeZi
                 var p = AccountStore.GetPrimary((int)kind);
                 if (p != null)
                 {
+                    if (AccountStore.IsAvatarFromOtherPan(kind, p.AvatarUrl)
+                        || AccountStore.IsNickFromOtherPan(kind, p.Nick))
+                    {
+                        // 档案被串号污染：昵称不可信；有备注用备注，夸克/UC 的 Key 通常就是昵称，可安全回退。
+                        if (!string.IsNullOrWhiteSpace(p.Remark))
+                            return p.Remark.Trim();
+                        if ((kind == PanKind.Quark || kind == PanKind.Uc)
+                            && !string.IsNullOrWhiteSpace(p.Key))
+                            return p.Key.Trim();
+                        return "";
+                    }
                     string cap = p.Caption;
                     if (!string.IsNullOrWhiteSpace(cap))
                         return cap.Trim();
@@ -583,7 +712,7 @@ namespace GeZi
             if (live)
             {
                 status.Text = "已登录";
-                status.Foreground = (Brush)FindResource("CapacityLowBrush");
+                status.SetResourceReference(TextBlock.ForegroundProperty, "CapacityLowBrush");
                 if (hint != null)
                 {
                     // 2026-11-01：loggedHint可空。
@@ -606,13 +735,13 @@ namespace GeZi
             if (hasCredential)
             {
                 status.Text = "凭证已保存";
-                status.Foreground = (Brush)FindResource("CapacityMidBrush");
+                status.SetResourceReference(TextBlock.ForegroundProperty, "CapacityMidBrush");
                 if (hint != null) hint.Text = savedHint;
                 return;
             }
 
             status.Text = "未登录";
-            status.Foreground = (Brush)FindResource("TextTertiaryBrush");
+            status.SetResourceReference(TextBlock.ForegroundProperty, "TextTertiaryBrush");
             if (hint != null) hint.Text = emptyHint;
         }
 
@@ -624,37 +753,6 @@ namespace GeZi
 
         /// <summary>当前展开的粘贴面板（"Uc"/"Aliyun"/"Xunlei"，null = 全部收起）。</summary>
         private string _panPasteKind;
-
-        /// <summary>展开 / 收起「手动粘贴」输入区。</summary>
-        private void OnTogglePanPaste(object sender, RoutedEventArgs e)
-        {
-            var btn = sender as Button;
-            string key = btn != null ? (btn.Tag as string) : null;
-
-            // 「收起」（Tag="close"/无）：三块全关。
-            if (string.IsNullOrEmpty(key) || key == "close")
-            {
-                SetPanPaste(null);
-                return;
-            }
-
-            // 同钮收起，异钮切换。
-            bool sameOpen = key == _panPasteKind;
-            SetPanPaste(sameOpen ? null : key);
-            if (sameOpen) return;
-
-            try
-            {
-                // 2026-11-01：CookieImportBox删⇒夸克不需Focus。
-                if (key == "Uc" && _loginPage.UcCookieBox != null) _loginPage.UcCookieBox.Focus();
-                else if (key == "Aliyun" && _loginPage.AliyunTokenBox != null) _loginPage.AliyunTokenBox.Focus();
-                else if (key == "Xunlei" && _loginPage.XunleiTokenBox != null) _loginPage.XunleiTokenBox.Focus();
-            }
-            catch
-            {
-                // Focus仅定光标；失败面板已展（SetPanPaste）。
-            }
-        }
 
         /// <summary>统一设置三块粘贴面板的显隐。</summary>
         private void SetPanPaste(string kind)
@@ -794,55 +892,6 @@ namespace GeZi
             catch { return 0; }
         }
 
-        /// <summary>从**文件**导入 Cookie 并登录。</summary>
-        /// <remarks>
-        /// 用户反馈「为什么没有导入 cookie 文件进行登录的功能」——
-        /// 原来只能把 Cookie 文本粘进输入框，而浏览器扩展导出的是**文件**。
-        /// 支持 .json（Cookie-Editor / EditThisCookie 的导出格式）与 .txt（原始 Cookie 串），
-        /// 解析交给 <see cref="GeZi.Core.Support.CookieText"/>。
-        /// </remarks>
-        /// <summary>导出当前登录 Cookie 到桌面文件。</summary>
-        private void OnExportCookie(object sender, RoutedEventArgs e)
-        {
-            if (!IsLoggedInAny)
-            {
-                NoticeNeedLogin("导出凭证需要先登录，已切到登录页");
-                return;
-            }
-            try
-            {
-                // 夸克系导出Cookie；阿里/迅雷导出令牌本身；文件名/文案随变。
-                bool quarkLike = OwnIsQuarkLike && _panAccount.Client != null;
-                string secret = quarkLike ? _panAccount.Client.CookieStr : (OwnProviderToken() ?? "");
-                string label = quarkLike
-                    ? "Cookie"
-                    : (PanUrlParser.DisplayNameOf(_panAccount.ActiveKind) + " 令牌");
-                if (string.IsNullOrWhiteSpace(secret))
-                {
-                    Log("当前账号没有可导出的凭证");
-                    return;
-                }
-                string outFile = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.Desktop),
-                    "GeZi-" + (quarkLike ? "Cookie" : "Token") + "-"
-                        + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".txt");
-                File.WriteAllText(outFile, secret, new UTF8Encoding(false));
-
-                Log("已导出 " + label + "：" + outFile);
-                AppDialog.Show(this,
-                    "已把当前登录 " + label + " 导出到：\n\n" + outFile +
-                    "\n\n注意：它等同于账号登录凭证，请勿分享给他人。",
-                    "导出完成", MessageBoxButton.OK, MessageBoxImage.Information);
-            }
-            catch (Exception ex)
-            {
-                Log("导出凭证失败：" + ex.Message);
-                AppDialog.Show(this,
-                    "导出失败：" + ErrorText.Describe(ex) + "。",
-                    "导出失败", MessageBoxButton.OK, MessageBoxImage.Warning);
-            }
-        }
-
         /// <summary>定时刷容量（默认 5 分钟，与保活心跳同频）。</summary>
         private async void OnCapacityTick()
         {
@@ -856,7 +905,11 @@ namespace GeZi
             string nick = PanLiveNick(_panAccount.ActiveKind);
             if (!string.IsNullOrEmpty(nick))
                 return nick;
-            return _settings.Who ?? "";
+            // 全局 Who 只属于配置里记录的当前网盘；切到别家时不能拿它兜底，否则串名。
+            if (_settings.ActivePanKind == (int)_panAccount.ActiveKind
+                && !AccountStore.IsNickFromOtherPan(_panAccount.ActiveKind, _settings.Who))
+                return _settings.Who ?? "";
+            return "";
         }
 
         private async Task RefreshCapacityAsync()

@@ -67,53 +67,28 @@ namespace GeZi
         /// 若一并清掉，当用户正停在「分享」模式时（<c>_files</c> 还显示着分享内容），
         /// 再点下载会因 <c>_share.PwdId</c>/<c>_share.Stoken</c> 变成 null 而失效 —— 那是自造的回归。
         /// </remarks>
-        private void InvalidateAccountCaches()
+        /// <param name="keepPanNav">true = 仅切网盘（同一批账号），保留各家目录记忆与目录缓存；登录/登出/换账号时传 false 全清。</param>
+        private void InvalidateAccountCaches(bool keepPanNav = false)
         {
             _linkCache.Clear();
-            // 目录键含"s:"/"d:"+指纹，整体清（分享侧仅重取，网盘必清）。
-            _dirCache.Clear();
-            _dirSizeCache.Clear();
+            if (!keepPanNav)
+            {
+                // 目录键含"s:"/"d:"+指纹，整体清（分享侧仅重取，网盘必清）。
+                _dirCache.Clear();
+                _dirSizeCache.Clear();
+                _panNav.Clear();
+
+                // 快照重置；ShareFileItem整体换新。
+                _driveNav.Files = new List<ShareFileItem>();
+                _driveNav.CurFid = "0";
+                _driveNav.FidStack = new List<string>();
+                _driveNav.PathList = new List<string>();
+                _driveNav.PwdId = null;
+                _driveNav.Stoken = null;
+            }
 
             // 账号变⇒重算指纹。
             _dirCacheAccountTag = null;
-
-            // 快照重置；ShareFileItem整体换新。
-            _driveNav.Files = new List<ShareFileItem>();
-            _driveNav.CurFid = "0";
-            _driveNav.FidStack = new List<string>();
-            _driveNav.PathList = new List<string>();
-            _driveNav.PwdId = null;
-            _driveNav.Stoken = null;
-        }
-
-        /// <summary>备选登录：拉起默认浏览器，在网页里扫码登录夸克网盘， 再把浏览器里的 Cookie 拿回来粘贴导入。</summary>
-        private void OnAltLogin(object sender, RoutedEventArgs e)
-        {
-            try
-            {
-                // UseShellExecute+URL⇒默认浏览器打开。
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-                {
-                    FileName = "https://pan.quark.cn/",
-                    UseShellExecute = true,
-                });
-            }
-            catch (Exception ex)
-            {
-                Log("打开浏览器失败：" + ex.Message);
-                AppDialog.Show(this,
-                    "没能打开默认浏览器。\n\n请手动访问 pan.quark.cn ，登录后在浏览器里"
-                    + "复制 Cookie，再粘回上方的「导入 Cookie」输入框。",
-                    "备选登录", MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
-
-            Log("已打开浏览器（pan.quark.cn）进行备选登录。");
-            AppDialog.Show(this,
-                "已在浏览器打开夸克网盘。登录后按 F12 →「网络」→ 任选一个请求，"
-                + "复制请求头里的整条 Cookie，粘回上方输入框即可。\n"
-                + "（也可以用浏览器扩展导出 Cookie 文件，回来点「从文件导入」）",
-                "备选登录", MessageBoxButton.OK, MessageBoxImage.Information);
         }
 
         /// <summary>退出登录：清掉内存里的客户端 + 配置里保存的 Cookie/昵称/头像。</summary>
@@ -293,7 +268,7 @@ namespace GeZi
             }
 
             _panAccount.LoginExpired = false;
-            InvalidateAccountCaches();
+            InvalidateAccountCaches(keepPanNav: true);
 
             // 🚨方案A（2026-10-25）：切网盘=只切浏览，勿动ActivePanKind/Who/AvatarUrl/CurrentAccountKey。
             string nick = PanLiveNick(kind);
@@ -314,7 +289,7 @@ namespace GeZi
             if (!ShareMode && !deferBrowse)
             {
                 ResetNav();
-                await LoadDirAsync("0");
+                await LoadDirAsync(_curFid);
             }
             if (!deferBrowse)
                 await RefreshCapacityAsync();
@@ -416,6 +391,8 @@ namespace GeZi
                             // 读不到档案昵称就传空串：AccountStore.Save 保留原昵称，绝不拿别家昵称覆盖。
                         }
                     }
+                    if (AccountStore.IsNickFromOtherPan(kind, nick))
+                        nick = "";
                     AccountStore.Save(acctKey, nick, cookie, (int)kind);
                 }
                 else
@@ -449,7 +426,9 @@ namespace GeZi
 
         /// <summary>校验并启用一个账号的凭证。</summary>
         /// <param name="deferBrowse">true = 只切指针，目录加载/容量刷新交给调用方在锁外做。</param>
-        private async Task ApplyLoginAsync(string cookie, PanKind kind, bool deferBrowse = false)
+        /// <param name="prevalidated">登录窗已校验通过的结果；非空时直接接管，不再重复校验/取账号信息。</param>
+        private async Task ApplyLoginAsync(string cookie, PanKind kind, bool deferBrowse = false,
+            LoginCapture prevalidated = null, string accountKey = null, bool keepPanNav = false)
         {
             // 2026-12-06卡顿打点（仅Detail）。
             var sw = Stopwatch.StartNew();
@@ -457,21 +436,53 @@ namespace GeZi
             {
                 // 新凭证⇒仅作废本家实测。
                 InvalidatePanLive(kind);
-                var client = new QuarkClient(cookie, kind);
-                var (valid, nick) = await client.ValidateAsync();
-                LogDetail("[耗时] quark.校验 " + sw.ElapsedMilliseconds + "ms"); sw.Restart();
-
-                // ⚠️account/info在pan.quark.cn，.NET必被RST（WAF按ClientHello指纹过滤SChannel）⇒兜底「已登录用户」+空头像。
-                // 借OpenSSL补真实信息。
+                QuarkClient client;
+                bool valid;
+                string nick;
                 string realAvatar = null;
-                if (valid)
+                if (prevalidated != null && prevalidated.Prevalidated)
                 {
-                    var resolved = await ResolveAccountInfoAsync(client, cookie, valid, nick);
+                    // 2026-12-30：内嵌登录窗已经做过一次真实校验；这里直接接管结果，
+                    // 不再重复 account/info + 桥请求（旧版登录一次校验两遍，慢 1~2 秒）。
+                    client = prevalidated.QuarkClient ?? new QuarkClient(cookie, kind);
+                    prevalidated.Adopted = true;
+                    if (!string.IsNullOrEmpty(prevalidated.AvatarUrl)) client.SetAvatarUrl(prevalidated.AvatarUrl);
+                    if (!string.IsNullOrEmpty(prevalidated.AccountSig)) client.SetAccountSig(prevalidated.AccountSig);
+                    valid = true;
+                    nick = prevalidated.Nick ?? "";
+                    realAvatar = prevalidated.AvatarUrl ?? "";
+                    LogDetail("[耗时] quark.校验 0ms（复用登录窗校验）"); sw.Restart();
+                    // 登录窗校验若只拿到兜底昵称/空头像，仍走一次桥补真实信息；正常情况直接跳过。
+                    if (string.IsNullOrEmpty(nick) || nick == FallbackNick || string.IsNullOrEmpty(realAvatar))
+                    {
+                        var resolved = await ResolveAccountInfoAsync(client, cookie, true, nick);
+                        if (!string.IsNullOrEmpty(resolved.nick)) nick = resolved.nick;
+                        realAvatar = resolved.avatar ?? realAvatar;
+                    }
                     LogDetail("[耗时] quark.账号信息(含桥) " + sw.ElapsedMilliseconds + "ms"); sw.Restart();
-                    valid = resolved.valid;
-                    if (!string.IsNullOrEmpty(resolved.nick)) nick = resolved.nick;
-                    realAvatar = resolved.avatar;
                 }
+                else
+                {
+                    client = new QuarkClient(cookie, kind);
+                    var r = await client.ValidateAsync();
+                    valid = r.Item1;
+                    nick = r.Item2;
+                    LogDetail("[耗时] quark.校验 " + sw.ElapsedMilliseconds + "ms"); sw.Restart();
+
+                    // ⚠️account/info在pan.quark.cn，.NET必被RST（WAF按ClientHello指纹过滤SChannel）⇒兜底「已登录用户」+空头像。
+                    // 借OpenSSL补真实信息。
+                    if (valid)
+                    {
+                        var resolved = await ResolveAccountInfoAsync(client, cookie, valid, nick);
+                        LogDetail("[耗时] quark.账号信息(含桥) " + sw.ElapsedMilliseconds + "ms"); sw.Restart();
+                        valid = resolved.valid;
+                        if (!string.IsNullOrEmpty(resolved.nick)) nick = resolved.nick;
+                        realAvatar = resolved.avatar;
+                    }
+                }
+
+                if (valid && AccountStore.IsNickFromOtherPan(kind, nick))
+                    nick = PanUrlParser.DisplayNameOf(kind);
 
                 if (valid)
                 {
@@ -490,8 +501,8 @@ namespace GeZi
                     _panAccount.Client.CookieChanged += _cachedCookieChangedHandler;
                     _panAccount.Client.StartKeepAlive();
                     _panAccount.LoginExpired = false;   // 新登录成功 → 清掉"已过期"标记
-                    // 换账号⇒直链/目录/导航快照全废（InvalidateAccountCaches）。
-                    InvalidateAccountCaches();
+                    // 换账号⇒直链/目录/导航快照全废（InvalidateAccountCaches）；切网盘时保留各家目录记忆。
+                    InvalidateAccountCaches(keepPanNav);
                     // 凭证写对应网盘字段；混存则UC Cookie登夸克必败。
                     if (kind == PanKind.Uc)
                         _settings.UcCookie = client.CookieStr;
@@ -508,9 +519,13 @@ namespace GeZi
                     _panAccount.PanNeedRenew.Remove(kind);
                     // 头像存探测值；空串回退首字。
                     _settings.AvatarUrl = realAvatar ?? client.AvatarUrl ?? "";
+                    _panAccount.PanAvatar[kind] = _settings.AvatarUrl;
+                    _panAccount.PanAccountKey[kind] = client.AccountSig ?? "";
 
                     // 登录成功存档案，可在「切换账号」一键切回；标识优先夸克uid，缺则昵称。
-                    string acctKey = !string.IsNullOrEmpty(client.AccountSig) ? client.AccountSig : nick;
+                    string acctKey = !string.IsNullOrEmpty(accountKey)
+                        ? accountKey
+                        : (!string.IsNullOrEmpty(client.AccountSig) ? client.AccountSig : nick);
                     // 2026-12-13：AccountSig/昵称可空⇒acctKey空则跳过建档；兜底唯一标识必落盘，指纹查重收敛。
                     if (string.IsNullOrEmpty(acctKey))
                     {
@@ -542,7 +557,7 @@ namespace GeZi
                     if (!ShareMode && !deferBrowse)
                     {
                         ResetNav();
-                        await LoadDirAsync("0");
+                        await LoadDirAsync(_curFid);
                     }
 
                     if (!deferBrowse)
@@ -556,6 +571,11 @@ namespace GeZi
 
                     if (state.NeedsRelogin)
                     {
+                        if (!string.IsNullOrEmpty(accountKey))
+                        {
+                            try { AccountStore.MarkState((int)kind, accountKey, AccountState.NeedsRelogin); }
+                            catch { /* 状态标记失败不影响失败提示 */ }
+                        }
                         UpdateAccountCard(null, 0, 0);
                         // 须说明种类：缺__pus（重登录）vs __puus过期（已试刷新）。
                         LogDetail("登录校验失败原因：" + DescribeLoginFailure(cookie, nick));
@@ -600,13 +620,24 @@ namespace GeZi
             return "Cookie 已失效，请重新登录";
         }
 
+        /// <summary>启动快速登录后后台补加载迅雷目录与容量；不阻塞登录任务与续传询问。</summary>
+        private async Task LoadStartupXunleiBrowseAsync()
+        {
+            try { await LoadDirAsync("0", background: true).ConfigureAwait(true); } catch { /* LoadDirAsync 自己记日志并更新空态；这里只兜底观察异常。 */ }
+            try { await RefreshCapacityAsync().ConfigureAwait(true); } catch { /* RefreshCapacityAsync 自己吞异常并保留旧容量；这里只兜底观察异常。 */ }
+        }
+
         /// <summary>校验并启用一个 **provider 通道网盘**账号（阿里 / 迅雷 / 139 / 115网盘 / 天翼 / PikPak）。</summary>
         /// <param name="kind">接受全部 provider 通道网盘（阿里 / 迅雷 / 139 / 115网盘 / 天翼 / PikPak）。</param>
         /// <param name="credential">阿里 = rt:&lt;refresh_token&gt; 或 at:&lt;access_token&gt;（可无前缀，按 refresh_token）； 迅雷 = pan_token；139 / 115网盘 / 天翼 =…</param>
         /// <param name="notifyFailure">失败时是否弹窗告知原因。</param>
         /// <param name="deferBrowse">true = 只切指针，目录加载/容量刷新交给调用方在锁外做。</param>
-        private async Task ApplyProviderLoginAsync(PanKind kind, string credential,
-            bool notifyFailure = false, string profileKey = null, bool deferBrowse = false)
+        /// <param name="startupFast">true = 启动自动登录：迅雷遇到验证码先按登录有效处理，目录/容量后台加载，避免卡住启动。</param>
+        /// <param name="accountKey">从账号列表切换/重登时传入该行 Key，成功覆盖同一行、失败只标该行失效。</param>
+        private async Task<bool> ApplyProviderLoginAsync(PanKind kind, string credential,
+            bool notifyFailure = false, string profileKey = null, bool deferBrowse = false,
+            string xunleiDeviceOverride = null, LoginCapture prevalidated = null,
+            bool startupFast = false, string accountKey = null, bool keepPanNav = false)
         {
             // 2026-12-06启动分段计时（Detail）。
             var swLogin = Stopwatch.StartNew();
@@ -614,7 +645,7 @@ namespace GeZi
             if (!LinkRoutePolicy.IsProviderKind(kind))
             {
                 Log("内部错误：ApplyProviderLoginAsync 只处理 provider 通道网盘（非夸克/UC）。");
-                return;
+                return false;
             }
 
             // 新凭证⇒仅作废本家实测。
@@ -638,62 +669,75 @@ namespace GeZi
             }
 
             IPanProvider provider = null;
+            bool landed = false;
             try
             {
-                // xlrec:at|rt|sub|dev|cap；device_id随机⇒captcha_required。
+                // xlrec:at|rt|sub|dev|cap|appRt；device_id随机⇒captcha_required。
                 string xunleiToken = credential;
-                // ⚠️XunleiWebDeviceId；XunleiDeviceId=账号登录⇒400 captcha_required。
-                string xunleiDeviceId = !string.IsNullOrEmpty(_settings.XunleiWebDeviceId)
-                    ? _settings.XunleiWebDeviceId
-                    : _settings.XunleiDeviceId;
+                // 2026-12-31：App token 用账号设备号，网页 token 用网页设备号；两套不能混。
+                string xunleiDeviceId = !string.IsNullOrEmpty(xunleiDeviceOverride)
+                    ? xunleiDeviceOverride
+                    : (XunleiProtocol.IsAppToken(credential)
+                        ? _settings.XunleiDeviceId
+                        : (!string.IsNullOrEmpty(_settings.XunleiWebDeviceId)
+                            ? _settings.XunleiWebDeviceId
+                            : _settings.XunleiDeviceId));
                 string xunleiCaptcha = _settings.XunleiCaptchaToken;
-                string xlRt = null, xlSub = null;
+                string xlRt = null, xlSub = null, xlAppRt = null;
                 string recAt, recDev, recCap;
                 if (kind == PanKind.Xunlei
                     && XunleiProtocol.TryParseRecord(credential ?? "",
-                        out recAt, out xlRt, out xlSub, out recDev, out recCap))
+                        out recAt, out xlRt, out xlSub, out recDev, out recCap, out xlAppRt))
                 {
                     xunleiToken = recAt;
-                    if (!string.IsNullOrEmpty(recDev)) xunleiDeviceId = recDev;
-                    if (!string.IsNullOrEmpty(recCap)) xunleiCaptcha = recCap;
+                    if (!string.IsNullOrEmpty(recDev))
+                    {
+                        xunleiDeviceId = recDev;
+                        _settings.XunleiWebDeviceId = recDev;
+                    }
+                    if (!string.IsNullOrEmpty(recCap))
+                    {
+                        xunleiCaptcha = recCap;
+                        _settings.XunleiCaptchaToken = recCap;
+                    }
+                    if (!string.IsNullOrEmpty(xlSub))
+                        _settings.XunleiWebSub = xlSub;
 
                     // 🚨🚨2026-11-01：xlrec含rt，旧版弃xlRt⇒XunleiWebRefreshToken恒空⇒只能试账号登录那套（OAuth不同）⇒必败。
                     // 日志：仅「登录成功:迅雷用户」，无「迅雷令牌续期成功」，16:03:41/16:04:10相隔29秒重登⇒必须存rt。
                     if (!string.IsNullOrEmpty(xlRt))
                         _settings.XunleiWebRefreshToken = xlRt;
+                    if (!string.IsNullOrEmpty(xlAppRt))
+                        _settings.XunleiRefreshToken = xlAppRt;
                 }
 
                 // 🚨2026-11-01：xlrt:=仅refresh_token；须先换access_token，否则ValidateAsync必401。
-                if (kind == PanKind.Xunlei && !string.IsNullOrEmpty(credential)
+                if (prevalidated?.Provider == null
+                    && kind == PanKind.Xunlei && !string.IsNullOrEmpty(credential)
                     && credential.StartsWith("xlrt:", StringComparison.Ordinal))
                 {
                     string rt = credential.Substring(5);
-                    bool isWeb = string.Equals(rt, _settings.XunleiWebRefreshToken, StringComparison.Ordinal);
+                    bool isWeb = !string.IsNullOrEmpty(_settings.XunleiWebRefreshToken)
+                        && string.Equals(rt, _settings.XunleiWebRefreshToken, StringComparison.Ordinal);
                     try
                     {
-                        using (var refresher = new XunleiLoginService(xunleiDeviceId))
+                        var outcome = await RenewXunleiTokensAsync("",
+                            isWeb ? "" : rt, isWeb ? rt : "",
+                            _settings.XunleiDeviceId, _settings.XunleiWebDeviceId,
+                            isWeb, accountKey).ConfigureAwait(true);
+                        if (outcome != null && outcome.Ok && !string.IsNullOrEmpty(outcome.AccessToken))
                         {
-                            XunleiLoginResult renewed = isWeb
-                                ? await refresher.RefreshWebAsync(rt, _settings.XunleiWebDeviceId).ConfigureAwait(true)
-                                : await refresher.RefreshAsync(rt).ConfigureAwait(true);
-
-                            if (renewed != null && renewed.Ok
-                                && !string.IsNullOrEmpty(renewed.AccessToken))
-                            {
-                                xunleiToken = renewed.AccessToken;
-                                if (!string.IsNullOrEmpty(refresher.DeviceId))
-                                    _settings.XunleiDeviceId = refresher.DeviceId;
-                                if (!string.IsNullOrEmpty(renewed.RefreshToken))
-                                {
-                                    if (isWeb) _settings.XunleiWebRefreshToken = renewed.RefreshToken;
-                                    else _settings.XunleiRefreshToken = renewed.RefreshToken;
-                                }
-                                Log("迅雷令牌续期成功（已用刷新令牌换新）。");
-                            }
-                            else
-                            {
-                                Log("迅雷令牌续期失败：" + (refresher.LastError ?? "需要重新登录。"));
-                            }
+                            xunleiToken = outcome.AccessToken;
+                            xunleiDeviceId = outcome.FromWeb
+                                ? (!string.IsNullOrEmpty(_settings.XunleiWebDeviceId)
+                                    ? _settings.XunleiWebDeviceId
+                                    : _settings.XunleiDeviceId)
+                                : _settings.XunleiDeviceId;
+                            Log("迅雷令牌续期成功（已用刷新令牌换新）。");
+                        }
+                        else
+                        {
+                            Log("迅雷令牌续期失败：" + (outcome == null ? "需要重新登录。" : outcome.Error));
                         }
                     }
                     catch (Exception rex)
@@ -702,45 +746,86 @@ namespace GeZi
                     }
                 }
 
-                if (kind == PanKind.Aliyun)
+                bool valid;
+                string nick;
+                bool xunleiCaptchaDeferred = false;
+                if (prevalidated != null && prevalidated.Prevalidated && prevalidated.Provider != null)
                 {
-                    provider = !string.IsNullOrEmpty(aliyunAt)
-                        ? new AliyunClient(null, null, null, aliyunAt,
-                            _settings.AliyunDeviceId, _settings.AliyunDevicePrivateKey)
-                        : new AliyunClient(aliyunRt, null, null, null,
-                            _settings.AliyunDeviceId, _settings.AliyunDevicePrivateKey);
-                }
-                else if (kind == PanKind.Xunlei)
-                {
-                    provider = AttachXunleiCaptcha(
-                        new XunleiClient(xunleiToken, xunleiCaptcha, null, xunleiDeviceId,
+                    // 2026-12-30：登录窗已经用同一个 provider 做过真实校验；直接接管实例，
+                    // 不再重复 ValidateAsync（阿里/迅雷/PikPak 一次校验 2 秒左右，重复一次就是 4 秒）。
+                    if (kind == PanKind.Xunlei)
+                    {
+                        // 迅雷登录窗里的临时客户端没有挂验证码刷新器/两套 refresh_token；
+                        // 用已校验通过的令牌重建一个完整客户端，避免后续 401 续期失效。
+                        try { prevalidated.Provider.Dispose(); } catch { /* 临时校验实例释放失败不影响下面重建完整客户端。 */ }
+                        prevalidated.Provider = null;
+                        var xunleiRebuilt = new XunleiClient(xunleiToken, xunleiCaptcha, null, xunleiDeviceId,
                             null, _settings.XunleiRefreshToken, _settings.XunleiWebRefreshToken,
-                            _settings.XunleiDeviceId));
+                            EnsureXunleiAppDeviceId());
+                        xunleiRebuilt.SetAccountProfile(prevalidated.Nick, prevalidated.AvatarUrl);
+                        provider = AttachXunleiCaptcha(xunleiRebuilt);
+                    }
+                    else
+                    {
+                        provider = prevalidated.Provider;
+                    }
+                    prevalidated.Adopted = true;
+                    valid = true;
+                    nick = prevalidated.Nick ?? "";
+                    LogDetail("[耗时] provider.校验 0ms（复用登录窗校验）");
+                    swLogin.Restart();
                 }
                 else
                 {
-                    // 新四家：注册表统一建客户端；本次传入的凭证优先于配置旧值
-                    // （账号列表「切换」直接交档案凭证，配置里可能还是别号的）。
-                    var cred = BuildCredential(kind);
-                    if (!string.IsNullOrEmpty(credential))
+                    if (kind == PanKind.Aliyun)
                     {
-                        switch (kind)
-                        {
-                            case PanKind.C139: cred.C139Cookie = credential; break;
-                            case PanKind.Pan115: cred.Pan115Cookie = credential; break;
-                            case PanKind.Tianyi: cred.TianyiCookie = credential; break;
-                            case PanKind.PikPak: cred.PikPakRefreshToken = credential; break;
-                        }
+                        provider = !string.IsNullOrEmpty(aliyunAt)
+                            ? new AliyunClient(null, null, null, aliyunAt,
+                                _settings.AliyunDeviceId, _settings.AliyunDevicePrivateKey)
+                            : new AliyunClient(aliyunRt, null, null, null,
+                                _settings.AliyunDeviceId, _settings.AliyunDevicePrivateKey);
                     }
-                    provider = PanProviderRegistry.Create(kind, cred);
+                    else if (kind == PanKind.Xunlei)
+                    {
+                        var xunleiClient = new XunleiClient(xunleiToken, xunleiCaptcha, null, xunleiDeviceId,
+                            null, _settings.XunleiRefreshToken, _settings.XunleiWebRefreshToken,
+                            EnsureXunleiAppDeviceId());
+                        xunleiClient.DeferCaptcha = startupFast;
+                        provider = AttachXunleiCaptcha(xunleiClient);
+                    }
+                    else
+                    {
+                        // 新四家：注册表统一建客户端；本次传入的凭证优先于配置旧值
+                        // （账号列表「切换」直接交档案凭证，配置里可能还是别号的）。
+                        var cred = BuildCredential(kind);
+                        if (!string.IsNullOrEmpty(credential))
+                        {
+                            switch (kind)
+                            {
+                                case PanKind.C139: cred.C139Cookie = credential; break;
+                                case PanKind.Pan115: cred.Pan115Cookie = credential; break;
+                                case PanKind.Tianyi: cred.TianyiCookie = credential; break;
+                                case PanKind.PikPak: cred.PikPakRefreshToken = credential; break;
+                            }
+                        }
+                        provider = PanProviderRegistry.Create(kind, cred);
+                    }
+
+                    var r = await provider.ValidateAsync().ConfigureAwait(true);
+                    valid = r.Item1;
+                    nick = r.Item2;
+                    var xunleiValidated = provider as XunleiClient;
+                    if (xunleiValidated != null)
+                    {
+                        xunleiCaptchaDeferred = xunleiValidated.CaptchaDeferred;
+                        xunleiValidated.DeferCaptcha = false;
+                    }
+                    // 2026-12-06打点：校验。
+                    LogDetail("[耗时] provider.校验 " + swLogin.ElapsedMilliseconds + "ms");
+                    swLogin.Restart();
                 }
 
-                var (valid, nick) = await provider.ValidateAsync().ConfigureAwait(true);
-                // 2026-12-06打点：校验。
-                LogDetail("[耗时] provider.校验 " + swLogin.ElapsedMilliseconds + "ms");
-                swLogin.Restart();
-
-                // 迅雷pan_token 2h；有refresh_token则静默换新；两套OAuth：账号登录（client_secret）→网页（JSON+桌面UA）。
+                // 迅雷pan_token 2h；有refresh_token则静默换新；两套OAuth 由全局协调器按 pan_token aud 选择。
                 if (!valid && kind == PanKind.Xunlei
                     && (!string.IsNullOrEmpty(_settings.XunleiRefreshToken)
                         || !string.IsNullOrEmpty(_settings.XunleiWebRefreshToken))
@@ -749,95 +834,72 @@ namespace GeZi
                     Log("迅雷令牌已过期，正在用刷新令牌自动续期…");
                     try
                     {
-                        using (var refresher = new XunleiLoginService(_settings.XunleiDeviceId))
+                        var outcome = await RenewXunleiTokensAsync(
+                            _settings.XunleiPanToken,
+                            _settings.XunleiRefreshToken,
+                            _settings.XunleiWebRefreshToken,
+                            _settings.XunleiDeviceId,
+                            _settings.XunleiWebDeviceId,
+                            null, accountKey).ConfigureAwait(true);
+
+                        if (outcome != null && outcome.Ok && !string.IsNullOrEmpty(outcome.AccessToken))
                         {
-                            XunleiLoginResult renewed = null;
-
-                            if (!string.IsNullOrEmpty(_settings.XunleiRefreshToken))
+                            // T35：续期成功⇒归零。
+                            if (_settings.XunleiRefreshFailStreak != 0)
                             {
-                                renewed = await refresher.RefreshAsync(_settings.XunleiRefreshToken)
-                                    .ConfigureAwait(true);
-                                if (renewed != null && renewed.Ok)
-                                {
-                                    if (!string.IsNullOrEmpty(refresher.DeviceId))
-                                        _settings.XunleiDeviceId = refresher.DeviceId;
-                                    if (!string.IsNullOrEmpty(renewed.RefreshToken))
-                                        _settings.XunleiRefreshToken = renewed.RefreshToken;
-                                }
-                                else
-                                {
-                                    Log("账号登录刷新令牌续期失败：" + refresher.LastError);
-                                    renewed = null;
-                                }
+                                _settings.XunleiRefreshFailStreak = 0;
+                                try { SettingsStore.Save(_settings); } catch { /* 不能静默：连续被拒计数归零后落盘失败，重启仍是旧计数，会让「已停止自动续期」继续生效；SettingsStore.Save 静默吞异常，应记 Detail。 */ }
+                            }
+                            credential = outcome.AccessToken;
+                            if (_loginPage.XunleiTokenBox != null)
+                                _loginPage.XunleiTokenBox.Text = outcome.AccessToken;
+                            _settings.XunleiPanToken = outcome.AccessToken;
+                            xunleiDeviceId = outcome.FromWeb
+                                ? (!string.IsNullOrEmpty(_settings.XunleiWebDeviceId)
+                                    ? _settings.XunleiWebDeviceId
+                                    : _settings.XunleiDeviceId)
+                                : _settings.XunleiDeviceId;
+
+                            try { provider.Dispose(); } catch { /* 换新令牌前先释放旧 provider；Dispose 失败不影响下面 new XunleiClient 接管，旧实例已不再被引用。 */ }
+                            var renewedClient = new XunleiClient(outcome.AccessToken, _settings.XunleiCaptchaToken,
+                                null, xunleiDeviceId, null,
+                                _settings.XunleiRefreshToken, _settings.XunleiWebRefreshToken,
+                                EnsureXunleiAppDeviceId());
+                            renewedClient.DeferCaptcha = startupFast;
+                            provider = AttachXunleiCaptcha(renewedClient);
+                            var again = await provider.ValidateAsync().ConfigureAwait(true);
+                            valid = again.Item1;
+                            nick = again.Item2;
+                            xunleiCaptchaDeferred = renewedClient.CaptchaDeferred;
+                            renewedClient.DeferCaptcha = false;
+                            Log(valid ? "迅雷令牌续期成功。" : "迅雷令牌续期后仍无效：" + provider.LastError);
+                        }
+                        else
+                        {
+                            string lastErr = outcome == null ? "" : (outcome.Error ?? "");
+                            // T35：仅400/invalid_grant算吊销；抖动/超时不计数。
+                            bool revoked = lastErr.IndexOf("HTTP 400", StringComparison.OrdinalIgnoreCase) >= 0
+                                || lastErr.IndexOf("invalid_grant", StringComparison.OrdinalIgnoreCase) >= 0;
+                            if (revoked)
+                            {
+                                _settings.XunleiRefreshFailStreak++;
+                                try { SettingsStore.Save(_settings); } catch { /* 不能静默：被服务端拒绝的次数靠这次落盘跨重启；Save 静默失败会让重启后计数归零、自动续期再多试一次，应记 Detail。 */ }
                             }
 
-                            if (renewed == null && !string.IsNullOrEmpty(_settings.XunleiWebRefreshToken))
+                            if (_settings.XunleiRefreshFailStreak >= 2)
                             {
-                                renewed = await refresher.RefreshWebAsync(
-                                    _settings.XunleiWebRefreshToken, _settings.XunleiWebDeviceId)
-                                    .ConfigureAwait(true);
-                                if (renewed != null && renewed.Ok)
-                                {
-                                    if (!string.IsNullOrEmpty(renewed.RefreshToken))
-                                        _settings.XunleiWebRefreshToken = renewed.RefreshToken;
-                                }
-                                else
-                                {
-                                    Log("网页登录刷新令牌续期失败：" + refresher.LastError);
-                                    renewed = null;
-                                }
-                            }
-
-                            if (renewed != null && renewed.Ok)
-                            {
-                                // T35：续期成功⇒归零。
-                                if (_settings.XunleiRefreshFailStreak != 0)
-                                {
-                                    _settings.XunleiRefreshFailStreak = 0;
-                                    try { SettingsStore.Save(_settings); } catch { /* 不能静默：连续被拒计数归零后落盘失败，重启仍是旧计数，会让「已停止自动续期」继续生效；SettingsStore.Save 静默吞异常，应记 Detail。 */ }
-                                }
-                                credential = renewed.AccessToken;
-                                if (_loginPage.XunleiTokenBox != null)
-                                    _loginPage.XunleiTokenBox.Text = renewed.AccessToken;
-                                _settings.XunleiPanToken = renewed.AccessToken;
-
-                                try { provider.Dispose(); } catch { /* 换新令牌前先释放旧 provider；Dispose 失败不影响下面 new XunleiClient 接管，旧实例已不再被引用。 */ }
-                                provider = AttachXunleiCaptcha(
-                                    new XunleiClient(renewed.AccessToken, _settings.XunleiCaptchaToken,
-                                        null, xunleiDeviceId, null, null, null,
-                                        _settings.XunleiDeviceId));
-                                var again = await provider.ValidateAsync().ConfigureAwait(true);
-                                valid = again.Item1;
-                                nick = again.Item2;
-                                Log(valid ? "迅雷令牌续期成功。" : "迅雷令牌续期后仍无效：" + provider.LastError);
+                                Log("迅雷刷新令牌已连续 " + _settings.XunleiRefreshFailStreak
+                                    + " 次被服务端拒绝（" + lastErr + "），已停止自动续期。"
+                                    + "请到设置页重新登录迅雷（扫码），登录成功后会自动恢复。");
                             }
                             else
                             {
-                                // T35：仅400/invalid_grant算吊销；抖动/超时不计数。
-                                string lastErr = refresher.LastError ?? "";
-                                bool revoked = lastErr.IndexOf("HTTP 400", StringComparison.OrdinalIgnoreCase) >= 0
-                                    || lastErr.IndexOf("invalid_grant", StringComparison.OrdinalIgnoreCase) >= 0;
-                                if (revoked)
-                                {
-                                    _settings.XunleiRefreshFailStreak++;
-                                    try { SettingsStore.Save(_settings); } catch { /* 不能静默：被服务端拒绝的次数靠这次落盘跨重启；Save 静默失败会让重启后计数归零、自动续期再多试一次，应记 Detail。 */ }
-                                }
-
-                                if (_settings.XunleiRefreshFailStreak >= 2)
-                                {
-                                    Log("迅雷刷新令牌已连续 " + _settings.XunleiRefreshFailStreak
-                                        + " 次被服务端拒绝（" + lastErr + "），已停止自动续期。"
-                                        + "请到设置页重新登录迅雷（扫码），登录成功后会自动恢复。");
-                                }
-                                else
-                                {
-                                    Log("迅雷令牌续期失败：需要重新登录。");
-                                }
+                                Log("迅雷令牌续期失败：" + (string.IsNullOrEmpty(lastErr) ? "需要重新登录。" : lastErr));
                             }
-
-                            // 🚨刷新令牌单次有效、用即轮换：成败皆可能发新值；旧版仅登录成功才Save，失败return⇒新值丢失、旧值作废⇒下次登录失效；立即落盘。
-                            try { SettingsStore.Save(_settings); } catch { }
                         }
+
+                        // 🚨刷新令牌单次有效、用即轮换：成败皆可能发新值；旧版仅登录成功才Save，失败return⇒新值丢失、旧值作废⇒下次登录失效；立即落盘。
+                        try { SettingsStore.Save(_settings); } catch { }
                     }
                     catch (Exception rex)
                     {
@@ -852,6 +914,9 @@ namespace GeZi
                     try { SettingsStore.Save(_settings); } catch { /* 不能静默：登录态已有效、连续被拒计数清零，落盘失败会让重启后仍按「已停止自动续期」处理，应记 Detail。 */ }
                 }
 
+                if (valid && AccountStore.IsNickFromOtherPan(kind, nick))
+                    nick = PanUrlParser.DisplayNameOf(kind);
+
                 if (!valid)
                 {
                     // 失败原因用provider记录（过期/拒绝/网络），缺则统一结论。
@@ -865,6 +930,11 @@ namespace GeZi
 
                     if (state.NeedsRelogin)
                     {
+                        if (!string.IsNullOrEmpty(accountKey))
+                        {
+                            try { AccountStore.MarkState((int)kind, accountKey, AccountState.NeedsRelogin); }
+                            catch { /* 状态标记失败不影响失败提示 */ }
+                        }
                         string hint = string.IsNullOrEmpty(reason)
                             ? panName + " 登录态无效，请重新登录"
                             : panName + " 登录态无效：" + reason;
@@ -896,7 +966,15 @@ namespace GeZi
                                 panName + " 校验未完成", MessageBoxButton.OK, MessageBoxImage.Information);
                         }
                     }
-                    return;
+                    return false;
+                }
+
+                // 请求层 401 自动续期会更新 provider 内的 pan_token；写配置/档案前取最新值，避免把旧令牌写回去。
+                if (kind == PanKind.Xunlei)
+                {
+                    var xunleiCurrent = provider as XunleiClient;
+                    if (xunleiCurrent != null && !string.IsNullOrEmpty(xunleiCurrent.PanToken))
+                        xunleiToken = xunleiCurrent.PanToken;
                 }
 
                 // 换账号：旧夸克客户端/provider入缓存；同kind被替换者销毁。
@@ -907,7 +985,7 @@ namespace GeZi
                 _panAccount.ActiveKind = kind;
                 _panAccount.ProviderCache[kind] = provider;
 
-                InvalidateAccountCaches();
+                InvalidateAccountCaches(keepPanNav);
 
                 // 登录成功写本家凭证字段；混存则别家凭证登本家必败。
                 switch (kind)
@@ -927,7 +1005,7 @@ namespace GeZi
                         }
                         break;
                     case PanKind.Xunlei:
-                        _settings.XunleiPanToken = credential;
+                        _settings.XunleiPanToken = xunleiToken;
                         break;
                     case PanKind.C139:
                         _settings.C139Cookie = credential;
@@ -969,8 +1047,15 @@ namespace GeZi
                 // 2026-12-22：刚登录成功就是实测可用，记下来让启动校验跳过重复请求。
                 _panAccount.PanLive[kind] = true;
                 _panAccount.PanNeedRenew.Remove(kind);
+                landed = true;
                 // 头像：阿里/v2/user/get、迅雷/drive/v1/about；空串回退首字。
                 _settings.AvatarUrl = provider.AvatarUrl ?? "";
+
+                // 2026-12-30：迅雷账号库存打包记录（access + 网页 refresh + sub/dev/cap），
+                // 避免账号库只剩 2 小时 access_token；BuildCredential 会拆开还原。
+                // 须在算 accountId/acctKey 之前打包，否则账号库记录里拿不到 sub/设备号。
+                if (kind == PanKind.Xunlei)
+                    credentialForArchive = XunleiArchiveSecret(xunleiToken, xunleiDeviceId);
 
                 // 🚨🚨2026-11-03：迅雷AccountName恒空⇒acctKey回退「迅雷用户」重复4份（-8715cdad/-9e173f7f/-03064786）⇒须以设备号参与Key。
                 // 🚨2026-11-22：身份优先账号id——阿里user_id（provider.AccountId）、迅雷xlrec的sub；设备号属登录方式级，仅兜底。
@@ -988,8 +1073,11 @@ namespace GeZi
                     if (kind == PanKind.Aliyun && !string.IsNullOrEmpty(profileKey))
                         WebView2Runtime.RegisterAccountProfile("aliyun", accountId, profileKey);
                 }
-
-                string acctKey = provider.AccountName;
+                _panAccount.PanAvatar[kind] = provider.AvatarUrl ?? "";
+                _panAccount.PanAccountKey[kind] = accountId ?? "";
+                string acctKey = !string.IsNullOrEmpty(accountKey)
+                    ? accountKey
+                    : provider.AccountName;
                 if (string.IsNullOrEmpty(acctKey))
                 {
                     if (!string.IsNullOrEmpty(accountId))
@@ -1052,15 +1140,20 @@ namespace GeZi
                         : "阿里设备会话未建立，网盘列表可能打不开");
                 }
 
+                bool deferXunleiBrowse = startupFast && kind == PanKind.Xunlei && xunleiCaptchaDeferred;
                 if (!ShareMode && !deferBrowse)
                 {
                     ResetNav();
-                    await LoadDirAsync("0");
+                    if (deferXunleiBrowse)
+                        _ = LoadStartupXunleiBrowseAsync();
+                    else
+                        await LoadDirAsync(_curFid);
                 }
 
-                if (!deferBrowse)
+                if (!deferBrowse && !deferXunleiBrowse)
                     await RefreshCapacityAsync();
-                LogDetail("[耗时] provider.容量+目录 " + swLogin.ElapsedMilliseconds + "ms");
+                LogDetail("[耗时] provider.容量+目录 " + swLogin.ElapsedMilliseconds + "ms"
+                    + (deferXunleiBrowse ? "（迅雷验证码延后，后台加载）" : ""));
             }
             catch (Exception ex)
             {
@@ -1077,6 +1170,7 @@ namespace GeZi
                         "登录失败", MessageBoxButton.OK, MessageBoxImage.Warning);
                 }
             }
+            return landed;
         }
 
         /// <summary>登录已失效的统一提示（心跳发现 / 手动刷新发现 都走这里）。</summary>

@@ -23,8 +23,9 @@ namespace GeZi.Providers.Tianyi
         private const string RootFolder = "-11";
 
         /// <summary>2026-12-26：天翼服务端会在响应里轮换 COOKIE_LOGIN_USER/JSESSIONID（Set-Cookie），
-        /// 不写回旧 Cookie 很快 InvalidSessionKey（实测登录后 13 分钟就作废）。回调参数是合并后的新 Cookie 串。</summary>
-        public static Action<string> CookieUpdated;
+        /// 不写回旧 Cookie 很快 InvalidSessionKey（实测登录后 13 分钟就作废）。
+        /// 2026-12-31：回调带（旧 Cookie, 新 Cookie），宿主据此写回本次请求所用 Cookie 所属的那一行。</summary>
+        public static Action<string, string> CookieUpdated;
 
         private readonly HttpClient _http;
         private readonly HttpClientHandler _handler;
@@ -83,41 +84,47 @@ namespace GeZi.Providers.Tianyi
             string url = ApiBase + path + ".action"
                 + (string.IsNullOrEmpty(query) ? "?" : "?" + query + "&")
                 + "noCache=" + (DateTime.UtcNow.Ticks / 10);
-            var req = new HttpRequestMessage(string.IsNullOrEmpty(formBody) ? HttpMethod.Get : HttpMethod.Post, url);
-            if (!string.IsNullOrEmpty(formBody))
-                req.Content = new StringContent(formBody, Encoding.UTF8, "application/x-www-form-urlencoded");
-            req.Headers.TryAddWithoutValidation("User-Agent", Ua);
-            req.Headers.TryAddWithoutValidation("Accept", "application/json;charset=UTF-8");
-            req.Headers.TryAddWithoutValidation("Sign-Type", "1");
-            req.Headers.TryAddWithoutValidation("Referer", "https://cloud.189.cn/web/");
-            req.Headers.TryAddWithoutValidation("Origin", "https://cloud.189.cn");
-            req.Headers.TryAddWithoutValidation("Cookie", CookieHeader());
-            HttpResponseMessage resp = await _http.SendAsync(req, cancel);
-            AcceptSetCookies(resp);
-            int status = (int)resp.StatusCode;
-            if (status == 401 || (status >= 300 && status < 400))
-                throw new QuarkApiException("天翼会话已过期（重定向/401）", "InvalidSessionKey", null, status);
-            string text = await resp.Content.ReadAsStringAsync();
-            object obj = PanJson.Deserialize(text);
-            if (obj == null)
-                throw new QuarkApiException("天翼响应不是 JSON", "InvalidSessionKey", null, status);
-            string code = PanJson.AsString(PanJson.Get(obj, "res_code"))
-                          ?? PanJson.AsString(PanJson.Get(obj, "errorCode"))
-                          ?? PanJson.AsString(PanJson.Get(obj, "code")) ?? "";
-            bool ok = code == "" || code == "0" || code == "Success" || code == "success";
-            if (PanJson.Get(obj, "success") is bool sb && !sb)
-                ok = false;
-            if (!ok)
+            using (HttpResponseMessage resp = await ProviderHttp.SendWithRetryAsync(() =>
             {
-                string msg = PanJson.AsString(PanJson.Get(obj, "res_message"))
-                             ?? PanJson.AsString(PanJson.Get(obj, "errorMsg"))
-                             ?? PanJson.AsString(PanJson.Get(obj, "message")) ?? ("错误码 " + code);
-                // 2026-12-26：天翼 COOKIE_LOGIN_USER 绑定登录出口 IP；登录与请求 IP 不一致会返回 check ip error。
-                if (msg.IndexOf("check ip error", StringComparison.OrdinalIgnoreCase) >= 0)
-                    msg = "天翼登录 IP 与当前请求 IP 不一致（" + msg + "），请重新登录（登录与请求需走同一网络出口）";
-                throw new QuarkApiException(msg, code, null, status);
+                var req = new HttpRequestMessage(string.IsNullOrEmpty(formBody) ? HttpMethod.Get : HttpMethod.Post, url);
+                if (!string.IsNullOrEmpty(formBody))
+                    req.Content = new StringContent(formBody, Encoding.UTF8, "application/x-www-form-urlencoded");
+                req.Headers.TryAddWithoutValidation("User-Agent", Ua);
+                req.Headers.TryAddWithoutValidation("Accept", "application/json;charset=UTF-8");
+                req.Headers.TryAddWithoutValidation("Sign-Type", "1");
+                req.Headers.TryAddWithoutValidation("Referer", "https://cloud.189.cn/web/");
+                req.Headers.TryAddWithoutValidation("Origin", "https://cloud.189.cn");
+                req.Headers.TryAddWithoutValidation("Cookie", CookieHeader());
+                return req;
+            }, _http, cancel).ConfigureAwait(false))
+            {
+                AcceptSetCookies(resp);
+                int status = (int)resp.StatusCode;
+                if (status == 401 || (status >= 300 && status < 400))
+                    throw new QuarkApiException("天翼会话已过期（重定向/401）", "InvalidSessionKey", null, status);
+                string text = await resp.Content.ReadAsStringAsync();
+                object obj = PanJson.Deserialize(text);
+                if (obj == null)
+                    throw new QuarkApiException("天翼响应不是 JSON", "InvalidSessionKey", null, status);
+                string code = PanJson.AsString(PanJson.Get(obj, "res_code"))
+                              ?? PanJson.AsString(PanJson.Get(obj, "errorCode"))
+                              ?? PanJson.AsString(PanJson.Get(obj, "code")) ?? "";
+                bool ok = code == "" || code == "0" || code == "Success" || code == "success";
+                if (PanJson.Get(obj, "success") is bool sb && !sb)
+                    ok = false;
+                if (!ok)
+                {
+                    string msg = PanJson.AsString(PanJson.Get(obj, "res_message"))
+                                 ?? PanJson.AsString(PanJson.Get(obj, "errorMsg"))
+                                 ?? PanJson.AsString(PanJson.Get(obj, "message")) ?? ("错误码 " + code);
+                    // 2026-12-26：天翼 COOKIE_LOGIN_USER 绑定登录出口 IP；登录与请求 IP 不一致会返回 check ip error。
+                    if (msg.IndexOf("check ip error", StringComparison.OrdinalIgnoreCase) >= 0)
+                        msg = "天翼登录 IP 与当前请求 IP 不一致（" + msg + "），请重新登录（登录与请求需走同一网络出口）";
+                    throw new QuarkApiException(msg, code, null, status);
+                }
+                return obj;
             }
-            return obj;
+
         }
 
         /// <summary>2026-12-26：解析响应 Set-Cookie，把轮换后的 COOKIE_LOGIN_USER / LOGIN_USER / JSESSIONID 合并进当前 Cookie 并通知宿主落盘。</summary>
@@ -207,11 +214,12 @@ namespace GeZi.Providers.Tianyi
                 string merged = sb.ToString();
                 if (string.Equals(merged, _cookie, StringComparison.Ordinal))
                     return;
+                string oldCookie = _cookie;
                 _cookie = merged;
                 var cb = CookieUpdated;
                 if (cb != null)
                 {
-                    try { cb(merged); } catch { /* 落盘失败不影响本次请求 */ }
+                    try { cb(oldCookie, merged); } catch { /* 落盘失败不影响本次请求 */ }
                 }
             }
             catch
@@ -436,6 +444,10 @@ namespace GeZi.Providers.Tianyi
                 if (copies.Count < files.Count)
                     throw new QuarkApiException("天翼转存副本未就绪（" + copies.Count + "/" + files.Count + "）", "notready");
 
+                var srcByFid = new Dictionary<string, PanFileEntry>(StringComparer.Ordinal);
+                foreach (var f in files)
+                    if (f != null && !string.IsNullOrEmpty(f.Fid))
+                        srcByFid[f.Fid] = f;
                 IReadOnlyList<DownloadLink> links = await GetOwnDownloadLinksAsync(copies, cancel);
                 foreach (var l in links)
                 {
@@ -444,8 +456,16 @@ namespace GeZi.Providers.Tianyi
                     {
                         l.StoredFileId = l.Fid;
                         l.Fid = src;
+                        PanFileEntry srcEntry;
+                        if (srcByFid.TryGetValue(src, out srcEntry))
+                        {
+                            if (string.IsNullOrEmpty(l.Md5)) l.Md5 = srcEntry.Md5;
+                            if (string.IsNullOrEmpty(l.Sha1)) l.Sha1 = srcEntry.Sha1;
+                            if (string.IsNullOrEmpty(l.Sha256)) l.Sha256 = srcEntry.Sha256;
+                        }
                     }
                     l.StoredId = tempId;
+                    l.StoredIdIsFolder = string.IsNullOrEmpty(l.StoredFileId);
                 }
                 return links;
             }
@@ -548,8 +568,8 @@ namespace GeZi.Providers.Tianyi
             PanLoginGuard.RequireLogin(Kind, IsLoggedIn, "浏览我的网盘");
             var list = new List<QuarkFileEntry>();
             var seen = new HashSet<string>(StringComparer.Ordinal);
-            // 界面根目录传 "0"：天翼根目录 id 是 -11，不是 0。
-            string folderId = string.IsNullOrEmpty(parentId) || parentId == "0" ? RootFolder : parentId;
+            // 天翼根目录 id 是 -11；"0" 是「我的同步」（同步盘）特殊文件夹，不能当归根目录。
+            string folderId = string.IsNullOrEmpty(parentId) ? RootFolder : parentId;
             for (int page = 1; page <= 200; page++)
             {
                 object res = await RequestAsync("open/file/listFiles",

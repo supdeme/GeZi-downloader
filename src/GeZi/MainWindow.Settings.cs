@@ -1,4 +1,4 @@
-// GeZi —— 多网盘下载器 (Multi-cloud downloader)
+﻿// GeZi —— 多网盘下载器 (Multi-cloud downloader)
 
 // ---- 本文件是 MainWindow 的 partial 之一（代码规范化拆分，2026-10-24） ----
 
@@ -148,6 +148,7 @@ namespace GeZi
         /// <summary>2026-12-26（用户：「超载的右边增加一个图标，像尺子但不像齿轮，点开之后可手动选择自己是什么盘，默认选择的是软件自动检测出来的盘，更改时要提示用户有风险」）。</summary>
         internal void OnDiskMediaClick(object sender, RoutedEventArgs e)
         {
+            if (BlockSettingsWhenBusy(sender)) return;
             try
             {
                 string outDir = _settings != null ? _settings.OutDir : "";
@@ -172,32 +173,128 @@ namespace GeZi
                 root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                 root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-                var hint = new TextBlock
+                var header = new StackPanel { Orientation = Orientation.Horizontal };
+                var iconHost = new Border
                 {
-                    Text = "软件自动检测：" + autoText,
-                    FontSize = 12,
-                    TextWrapping = TextWrapping.Wrap,
+                    Width = 40,
+                    Height = 40,
+                    CornerRadius = new CornerRadius(10),
                 };
-                hint.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
-                Grid.SetRow(hint, 0);
-                root.Children.Add(hint);
+                iconHost.SetResourceReference(Border.BackgroundProperty, "SurfaceSunkenBrush");
+                var iconPath = new ShapePath
+                {
+                    Data = TryFindResource("IconHardDrive") as Geometry,
+                    Width = 20,
+                    Height = 20,
+                    Stretch = Stretch.Uniform,
+                    StrokeThickness = 1.7,
+                    StrokeStartLineCap = PenLineCap.Round,
+                    StrokeEndLineCap = PenLineCap.Round,
+                    StrokeLineJoin = PenLineJoin.Round,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                iconPath.SetResourceReference(ShapePath.StrokeProperty, "TextSecondaryBrush");
+                iconHost.Child = iconPath;
+                header.Children.Add(iconHost);
 
-                var form = new StackPanel { Margin = new Thickness(0, 16, 0, 0) };
+                var headText = new StackPanel
+                {
+                    Margin = new Thickness(12, 0, 0, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                var headTitle = new TextBlock
+                {
+                    Text = "磁盘类型",
+                    FontSize = 15,
+                    FontWeight = FontWeights.SemiBold,
+                };
+                headTitle.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
+                var headSub = new TextBlock
+                {
+                    Text = "自动检测：" + autoText,
+                    FontSize = 12,
+                    Margin = new Thickness(0, 3, 0, 0),
+                };
+                headSub.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+                headText.Children.Add(headTitle);
+                headText.Children.Add(headSub);
+                header.Children.Add(headText);
+                Grid.SetRow(header, 0);
+                root.Children.Add(header);
+
+                var form = new StackPanel { Margin = new Thickness(0, 18, 0, 0) };
                 int cur = _settings != null ? _settings.DiskMediaOverride : 0;
                 if (cur < 0 || cur > 2) cur = 0;
                 string[] labels = { "自动检测（推荐）", "固态硬盘（SSD）", "机械硬盘（HDD）" };
-                var radioStyle = TryFindResource("AppRadioButton") as Style;
+                string[] cardTitles = { "自动检测", "固态硬盘", "机械硬盘" };
+                string[] cardSubs = { "按实际磁盘自动判断", "SSD · 高并发", "HDD · 限制并发" };
+                string[] cardIcons = { "IconScan", "IconHardDrive", "IconHardDrive" };
+                var cardStyle = TryFindResource("DiskTypeCard") as Style;
                 var radios = new List<RadioButton>();
                 for (int i = 0; i < labels.Length; i++)
                 {
                     var rb = new RadioButton
                     {
-                        Content = labels[i],
                         GroupName = "DiskMediaOverride",
-                        Margin = new Thickness(0, i == 0 ? 0 : 8, 0, 0),
                         IsChecked = cur == i,
                     };
-                    if (radioStyle != null) rb.Style = radioStyle;
+                    if (cardStyle != null) rb.Style = cardStyle;
+
+                    var content = new Grid();
+                    content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+                    var iconBox = new Border
+                    {
+                        Width = 32,
+                        Height = 32,
+                        CornerRadius = new CornerRadius(8),
+                    };
+                    iconBox.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
+                    var cardIcon = new ShapePath
+                    {
+                        Data = TryFindResource(cardIcons[i]) as Geometry,
+                        Width = 16,
+                        Height = 16,
+                        Stretch = Stretch.Uniform,
+                        StrokeThickness = 1.7,
+                        StrokeStartLineCap = PenLineCap.Round,
+                        StrokeEndLineCap = PenLineCap.Round,
+                        StrokeLineJoin = PenLineJoin.Round,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center,
+                    };
+                    cardIcon.SetResourceReference(ShapePath.StrokeProperty, "TextSecondaryBrush");
+                    iconBox.Child = cardIcon;
+                    Grid.SetColumn(iconBox, 0);
+                    content.Children.Add(iconBox);
+
+                    var texts = new StackPanel
+                    {
+                        Margin = new Thickness(10, 0, 0, 0),
+                        VerticalAlignment = VerticalAlignment.Center,
+                    };
+                    var cardTitle = new TextBlock
+                    {
+                        Text = cardTitles[i],
+                        FontSize = 13,
+                        FontWeight = FontWeights.SemiBold,
+                    };
+                    cardTitle.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
+                    var cardSub = new TextBlock
+                    {
+                        Text = cardSubs[i],
+                        FontSize = 11.5,
+                        Margin = new Thickness(0, 2, 0, 0),
+                    };
+                    cardSub.SetResourceReference(TextBlock.ForegroundProperty, "TextTertiaryBrush");
+                    texts.Children.Add(cardTitle);
+                    texts.Children.Add(cardSub);
+                    Grid.SetColumn(texts, 1);
+                    content.Children.Add(texts);
+
+                    rb.Content = content;
                     radios.Add(rb);
                     form.Children.Add(rb);
                 }
@@ -245,8 +342,8 @@ namespace GeZi
                         RefreshPlayerHddMask();
                         Log("磁盘类型：" + labels[chosen]);
                         ShowIslandNotice(chosen == 0
-                            ? "磁盘类型已恢复自动检测"
-                            : "已手动指定磁盘类型：" + labels[chosen]);
+                            ? "磁盘类型：自动检测"
+                            : "磁盘类型：" + labels[chosen]);
                     }
                     dlg.Close();
                 };
@@ -269,6 +366,7 @@ namespace GeZi
         internal void OnSpeedTierChanged(object sender, RoutedEventArgs e)
         {
             if (_applyingSettings) return;
+            if (BlockSettingsWhenBusy(sender)) return;
 
             int tier;
             if (ReferenceEquals(sender, _settingsPage.SpeedBoostRadio)) tier = SpeedTier.Boost;
@@ -331,7 +429,7 @@ namespace GeZi
 
             Log(string.Format("速度档位：{0}（{1}）", SpeedTier.Name(tier), SpeedTier.Hint(tier)));
             if (clamped)
-                ShowIslandNotice(string.Format("已切到「{0}」，高于 {1} 条连接的网盘设置已自动降下来",
+                ShowIslandNotice(string.Format("已切到「{0}」，并发上限 {1}",
                     SpeedTier.Name(tier), ceiling));
         }
 
@@ -453,6 +551,7 @@ namespace GeZi
             // 直接返回，等 SyncMaxTotalSpeedBox 回填。
             if (_settings == null) return;
             if (_applyingSettings) return;
+            if (BlockSettingsWhenBusy(sender)) return;
             int idx = _settingsPage.MaxTotalSpeedBox.SelectedIndex;
             if (idx < 0 || idx >= MaxTotalSpeedPresets.Length) idx = 0;
             _settings.MaxTotalSpeedKb = MaxTotalSpeedPresets[idx];
@@ -553,6 +652,8 @@ namespace GeZi
         {
             if (_settings == null) return;
             if (_applyingSettings) return;
+            if (_settingsPage != null && ReferenceEquals(sender, _settingsPage.CloseActionBox)
+                && BlockSettingsWhenBusy(sender)) return;
             ApplySettings();
         }
 
@@ -633,6 +734,7 @@ namespace GeZi
         internal void OnMemoryBufferChanged(object sender, RoutedEventArgs e)
         {
             if (_applyingSettings) return;
+            if (BlockSettingsWhenBusy(sender)) return;
             int mb;
             if (ReferenceEquals(sender, _settingsPage.MemBuf64Radio)) mb = 64;
             else if (ReferenceEquals(sender, _settingsPage.MemBuf128Radio)) mb = 128;
@@ -644,7 +746,10 @@ namespace GeZi
             GeZi.Core.Support.DownloadSizing.ConfiguredMemoryBudgetBytes =
                 mb > 0 ? mb * 1024L * 1024L : 0;
             try { SettingsStore.Save(_settings); } catch { /* 落盘失败只影响重启后，内存已生效 */ }
-            LogDetail("内存写缓存已改为：" + (mb > 0 ? mb + " MB" : "自动（128 MB，按任务平分）"));
+            // 2026-12-28：运行中任务也同步新上限；新任务同样读取新预算。
+            try { _scheduler?.UpdateMemoryBufferLimits(); } catch { /* 运行中同步失败不影响新任务 */ }
+            LogDetail("内存写缓冲已改为：" + (mb > 0 ? mb + " MB" : "自动（128 MB，按实际活跃任务平分）")
+                + "（运行中任务已同步）");
         }
 
         /// <summary>把「机械盘连接上限」的字节档位映射成下拉框索引（取最接近的档）。</summary>
@@ -699,7 +804,7 @@ namespace GeZi
         {
             if (_settingsPage == null)
             {
-                try { SettingsStore.Save(_settings); } catch { }
+                try { SettingsStore.Save(_settings); } catch { /* 设置页未加载时保存失败不阻塞返回 */ }
                 return;
             }
             try

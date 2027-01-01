@@ -213,12 +213,14 @@ namespace GeZi
         /// <summary>拆开迅雷内嵌登录返回的打包记录，把 refresh_token / sub / device_id / captcha_token 分别存进设置，只把 access_token 交给界面与登录流程。</summary>
         private string ConsumeXunleiRecord(string record)
         {
-            string at, rt, sub, dev, cap;
-            if (!XunleiProtocol.TryParseRecord(record, out at, out rt, out sub, out dev, out cap))
+            string at, rt, sub, dev, cap, appRt;
+            if (!XunleiProtocol.TryParseRecord(record, out at, out rt, out sub, out dev, out cap, out appRt))
                 return record;
 
             if (!string.IsNullOrEmpty(rt))
                 _settings.XunleiWebRefreshToken = rt;
+            if (!string.IsNullOrEmpty(appRt))
+                _settings.XunleiRefreshToken = appRt;
             if (!string.IsNullOrEmpty(sub))
                 _settings.XunleiWebSub = sub;
             if (!string.IsNullOrEmpty(dev))
@@ -320,13 +322,14 @@ namespace GeZi
         /// <param name="takeBudget">每发一次请求调一次；返回 false 表示预算耗尽，停止下钻。</param>
         /// <param name="ctx">本轮扫描的上下文快照。每进一层都比对一次：用户中途切网盘/退出分享时立刻停手， 绝不拿新客户端去请求旧 fid（那会报 file_not_found / guest missing pwd_id）。</param>
         private async Task<long> SumDirAsync(string fid, CancellationToken ct, Func<bool> takeBudget,
-            DirSizeScanContext ctx = null)
+            DirSizeScanContext ctx = null, HashSet<string> visited = null)
         {
             if (string.IsNullOrEmpty(fid) || ct.IsCancellationRequested) return 0;
             if (ctx != null && !IsDirSizeContextCurrent(ctx)) return 0;
 
             long cached;
             if (_dirSizeCache.TryGetValue(DirSizeKey(fid), out cached)) return cached;
+            if (visited != null && !visited.Add(fid)) return 0;
             if (!takeBudget()) return 0;
 
             // 非夸克盘：大小求和走provider。
@@ -351,7 +354,7 @@ namespace GeZi
                 if (ct.IsCancellationRequested) return sum;
                 if (ctx != null && !IsDirSizeContextCurrent(ctx)) return sum;
                 if (it.IsDir)
-                    sum += await SumDirAsync(it.Fid, ct, takeBudget, ctx);
+                    sum += await SumDirAsync(it.Fid, ct, takeBudget, ctx, visited);
                 else
                     sum += it.Size;
             }
@@ -374,6 +377,28 @@ namespace GeZi
             return RequireLogin(action);
         }
 
+        /// <summary>2026-12-28：下载/取链异常统一转中文提示，不再冒泡成「程序遇到一个内部错误」。</summary>
+        private void ShowDownloadError(string action, Exception ex)
+        {
+            string reason = ErrorText.Describe(ex);
+            Log(action + "失败：" + reason);
+            LogDetail(action + "失败详情：" + ex);
+            try
+            {
+                string hint = ErrorText.PermissionHint(ex);
+                AppDialog.Show(this,
+                    action + "失败。\n\n原因：" + reason
+                    + (string.IsNullOrEmpty(hint) ? "" : "\n\n" + hint),
+                    "下载失败",
+                    System.Windows.MessageBoxButton.OK,
+                    System.Windows.MessageBoxImage.Information);
+            }
+            catch
+            {
+                // 弹窗自身失败时不再抛回 UI 线程
+            }
+        }
+
         internal async void OnDownloadSelectedNoSave(object sender, RoutedEventArgs e)
         {
             if (!ShareMode)
@@ -393,6 +418,10 @@ namespace GeZi
             catch (OperationCanceledException)
             {
                 Log("已终止入队（未加入任何下载任务）。");
+            }
+            catch (Exception ex)
+            {
+                ShowDownloadError("免转存下载", ex);
             }
             finally
             {
@@ -415,6 +444,10 @@ namespace GeZi
             {
                 Log("已终止入队（未加入任何下载任务）。");
             }
+            catch (Exception ex)
+            {
+                ShowDownloadError("下载", ex);
+            }
             finally
             {
                 await EndEnqueueAsync(_downloadPage.DownloadSelBtn, t0);
@@ -433,6 +466,10 @@ namespace GeZi
             catch (OperationCanceledException)
             {
                 Log("已终止入队（未加入任何下载任务）。");
+            }
+            catch (Exception ex)
+            {
+                ShowDownloadError("下载全部", ex);
             }
             finally
             {
@@ -485,7 +522,7 @@ namespace GeZi
             }
             catch (Exception ex)
             {
-                Log("获取直链失败：" + ex.Message);
+                ShowDownloadError("获取直链", ex);
             }
             finally
             {
@@ -773,13 +810,10 @@ namespace GeZi
                 list.Add(new LinkExporter.Item { Url = it.Url, OutputPath = rel });
             }
 
-            // 🚨2026-12-08：_share.Client仅夸克/UC有⇒阿里/迅雷导出时null，UI线程NullReferenceException（取153条后崩）。
-            PanKind exportKind = ShareMode ? _share.Kind : _panAccount.ActiveKind;
-            var exportProfile = GeZi.Core.Support.PanClientProfile.For(exportKind);
-            string exportUa = exportProfile.DownloadUserAgent;
-            string exportReferer = exportProfile.Referer;
-            var shareQuark = _share.Client;
-            string exportCookie = shareQuark != null ? (shareQuark.CookieStr ?? "") : "";
+            // 2026-12-30：导出头必须与当前下载归属一致；自有夸克/UC 也要带自己的 Cookie。
+            string exportUa = OwnDownloadUserAgent;
+            string exportReferer = OwnDownloadReferer;
+            string exportCookie = DownloadCookie ?? "";
 
             string text = LinkExporter.Build(list, exportUa,
                 exportCookie, exportReferer, format,
@@ -864,15 +898,13 @@ namespace GeZi
         /// <param name="budget">0 = 用全局 （512）—— 单网盘批走这条，行为与改造前逐字一致。</param>
         private int[] AllocateThreads(IList<long> sizes, PanKind kind, int budget)
         {
+            // 2026-12-28：多任务各自独立，不再按总预算/分桶预算摊薄；每个任务拿自己的网盘设置（最高 2048）。
             int cap = ThreadsFor(kind);
-            // 分桶预算小于上限时，单文件不超预算。
-            if (budget > 0 && budget < cap) cap = budget;
             return GeZi.DownloadEngine.ThreadAllocator.Allocate(
                 sizes,
                 cap,
-                budget > 0 ? budget : DownloadConnBudget,
+                cap,
                 MinThreadsPerFile,
-                // 并发上限约束同时量级。
                 EffectiveConcurrentTasks());
         }
 
@@ -918,10 +950,8 @@ namespace GeZi
             {
                 var sub = new List<long>(kv.Value.Count);
                 foreach (int i in kv.Value) sub.Add(sizes[i]);
-                // 🚨每桶各用己预算。
-                int bucketBudget = DownloadSizing.PanBucketBudget(
-                    DownloadConnBudget, kv.Value.Count, n, MinThreadsPerFile);
-                var subAlloc = AllocateThreads(sub, kv.Key, bucketBudget);
+                // 2026-12-28：每桶各自独立，不再按整批任务数分预算。
+                var subAlloc = AllocateThreads(sub, kv.Key, 0);
                 for (int j = 0; j < kv.Value.Count && j < subAlloc.Length; j++)
                     result[kv.Value[j]] = subAlloc[j];
             }
@@ -953,9 +983,18 @@ namespace GeZi
             }
             if (need <= 0 || need <= free) return;
 
-            Log("网盘剩余空间可能不足：需要 " + Util.FormatSize(need)
-                + "，剩余 " + Util.FormatSize(free) + "；转存失败时会自动改用「免转存」路径。");
-            ShowIslandNotice("网盘空间可能不足，必要时自动走免转存");
+            if (LinkRoutePolicy.SupportsNoSaveDirectLink(kind))
+            {
+                Log("网盘剩余空间可能不足：需要 " + Util.FormatSize(need)
+                    + "，剩余 " + Util.FormatSize(free) + "；将尝试免转存路径。");
+                ShowIslandNotice("网盘空间不足，将尝试免转存");
+            }
+            else
+            {
+                Log("网盘剩余空间可能不足：需要 " + Util.FormatSize(need)
+                    + "，剩余 " + Util.FormatSize(free) + "；转存可能失败，请先清理网盘空间。");
+                ShowIslandNotice("网盘空间不足，转存可能失败");
+            }
         }
     }
 }

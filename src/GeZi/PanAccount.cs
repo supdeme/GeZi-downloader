@@ -48,6 +48,12 @@ namespace GeZi
         /// <summary>实测通过时拿到的昵称（四家各一份）。</summary>
         public Dictionary<PanKind, string> PanNick { get; } = new Dictionary<PanKind, string>();
 
+        /// <summary>实测/登录拿到的头像（按网盘各一份，绝不跨家复用）。</summary>
+        public Dictionary<PanKind, string> PanAvatar { get; } = new Dictionary<PanKind, string>();
+
+        /// <summary>昵称/头像缓存对应的账号稳定标识（按网盘各一份）。</summary>
+        public Dictionary<PanKind, string> PanAccountKey { get; } = new Dictionary<PanKind, string>();
+
 
         /// <summary>四家各自网盘的容量（已用 / 总量）。</summary>
         public Dictionary<PanKind, long> PanUsed { get; } = new Dictionary<PanKind, long>();
@@ -57,6 +63,9 @@ namespace GeZi
         /// <summary>这家网盘的凭证**过期了、但可以自动续**（阿里/迅雷）。</summary>
         public HashSet<PanKind> PanNeedRenew { get; } = new HashSet<PanKind>();
         public bool PanLiveValidating { get; set; }
+
+        /// <summary>2026-12-30：已排期 300ms 后的全量校验，避免启动/登录连续两次 SyncLoginPageState 各排一次导致整轮校验跑两遍。</summary>
+        public bool PanLiveScheduled { get; set; }
 
         public bool PanLiveDone { get; set; }
 

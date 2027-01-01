@@ -87,7 +87,7 @@ namespace GeZi
                         AccountKey = ComputeAccountTag((int)driveKind),
                     };
                     // ⚠️须NoteStored落盘，勿item.AddStored。
-                    NoteStored(item, driveKind, link.StoredId);
+                    NoteStored(item, driveKind, LinkPick.CleanupIdOf(link));
                     items.Add(item);
                 }
                 else
@@ -212,6 +212,7 @@ namespace GeZi
                         continue;
                     }
                     await client.DeleteAsync(kv.Value);
+                    ForgetStoredIds(kv.Key, kv.Value);
                     await client.PurgeRecycleAsync(kv.Value);
                     LogDetail("已清理网盘转存文件 " + kv.Value.Count + " 个（"
                         + PanUrlParser.DisplayNameOf(kv.Key) + "）");
@@ -279,7 +280,8 @@ namespace GeZi
             {
                 return _tasks.Any(t => t != null && (
                     t.State == JobState.Downloading || t.State == JobState.Queued
-                    || t.State == JobState.Paused || t.State == JobState.Cancelling));
+                    || t.State == JobState.Paused || t.State == JobState.Cancelling
+                    || t.State == JobState.WaitingLink));
             }
             catch
             {
@@ -723,37 +725,64 @@ namespace GeZi
         /// <summary>「定位」：在资源管理器中**选中**该文件；还没写盘就打开所在目录。</summary>
         internal void OnLocateTaskFile(object sender, RoutedEventArgs e)
         {
-            var item = (sender as System.Windows.Controls.Button)?.Tag as TaskItem
-                       ?? TaskFromMenu(sender);
-            string dest = item?.Job?.Dest;
-            if (string.IsNullOrEmpty(dest)) return;
+            string dest = null;
+            try
+            {
+                var item = (sender as System.Windows.Controls.Button)?.Tag as TaskItem
+                           ?? TaskFromMenu(sender);
+                if (item == null || item.IsPlaceholder) return;
+                dest = item.Job?.Dest;
+                if (string.IsNullOrEmpty(dest)) return;
 
-            // 走Shell API，勿Process.Start。
-            string why;
-            if (ShellReveal.Reveal(dest, out why))
-                return;
+                // 走Shell API，勿Process.Start。
+                string why;
+                if (ShellReveal.Reveal(dest, out why))
+                    return;
 
-            string reason = string.IsNullOrEmpty(why) ? "未知原因" : why;
-            Log("定位失败：" + reason + "（" + dest + "）");
+                string reason = string.IsNullOrEmpty(why) ? "未知原因" : why;
+                Log("定位失败：" + reason + "（" + dest + "）");
 
-            // 路径入剪贴板，可Ctrl+V。
-            bool copied = TryCopyToClipboard(dest);
+                // 路径入剪贴板，可Ctrl+V。
+                bool copied = TryCopyToClipboard(dest);
 
-            // 权限不足属低完整性进程限制，须说明绕法。
-            bool denied = reason.IndexOf("权限", StringComparison.Ordinal) >= 0
-                          || reason.IndexOf("拒绝", StringComparison.Ordinal) >= 0;
-            string tip = denied
-                ? "这是 Windows 的权限限制：程序运行在受管目录里，被当作低权限进程。\n"
-                  + "把 GeZi-download.exe 复制到普通目录（例如 D:\\GeZi）再运行就能正常定位。"
-                : "系统拒绝了资源管理器调用，请手动打开文件所在目录。";
+                // 权限不足属低完整性进程限制，须说明绕法。
+                bool denied = reason.IndexOf("权限", StringComparison.Ordinal) >= 0
+                              || reason.IndexOf("拒绝", StringComparison.Ordinal) >= 0;
+                string tip = denied
+                    ? "这是 Windows 的权限限制：程序运行在受管目录里，被当作低权限进程。\n"
+                      + "把 GeZi-download.exe 复制到普通目录（例如 D:\\GeZi）再运行就能正常定位。"
+                    : "系统拒绝了资源管理器调用，请手动打开文件所在目录。";
 
-            AppDialog.Show(this,
-                "无法在资源管理器中定位该文件。\n\n"
-                + tip
-                + "\n\n文件完整路径（" + (copied ? "已复制到剪贴板" : "请手动复制") + "）：\n" + dest,
-                "无法定位文件",
-                System.Windows.MessageBoxButton.OK,
-                System.Windows.MessageBoxImage.Information);
+                AppDialog.Show(this,
+                    "无法在资源管理器中定位该文件。\n\n"
+                    + tip
+                    + "\n\n文件完整路径（" + (copied ? "已复制到剪贴板" : "请手动复制") + "）：\n" + dest,
+                    "无法定位文件",
+                    System.Windows.MessageBoxButton.OK,
+                    System.Windows.MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                // 2026-12-28：定位路径不再裸奔到 DispatcherUnhandledException（弹「程序遇到一个内部错误」）。
+                string reason = ErrorText.Describe(ex);
+                Log("定位失败：" + reason + "（" + (dest ?? "") + "）");
+                LogDetail("定位失败详情：" + ex);
+                try
+                {
+                    string hint = ErrorText.PermissionHint(ex);
+                    AppDialog.Show(this,
+                        "无法在资源管理器中定位该文件。\n\n原因：" + reason
+                        + (string.IsNullOrEmpty(hint) ? "" : "\n\n" + hint)
+                        + (string.IsNullOrEmpty(dest) ? "" : "\n\n文件完整路径：\n" + dest),
+                        "无法定位文件",
+                        System.Windows.MessageBoxButton.OK,
+                        System.Windows.MessageBoxImage.Information);
+                }
+                catch
+                {
+                    // 弹窗自身失败时不再抛回 UI 线程
+                }
+            }
         }
 
         /// <summary>尽力把文本放进剪贴板。剪贴板可能被别的进程独占（COM 异常）， 所以失败是正常分支，调用方据此调整提示文案。</summary>
@@ -882,10 +911,22 @@ namespace GeZi
         /// <summary>在文件资源管理器中打开当前下载目录；目录不存在时先创建。</summary>
         internal void OnOpenOutDir(object sender, RoutedEventArgs e)
         {
-            string dir = (_settingsPage.OutDirBox.Text ?? "").Trim();
-            if (string.IsNullOrEmpty(dir)) dir = _settings.OutDir;
+            string dir = "";
             try
             {
+                dir = (_settings.OutDir ?? "").Trim();
+                if (string.IsNullOrEmpty(dir)) dir = (_settingsPage?.OutDirBox?.Text ?? "").Trim();
+                if (string.IsNullOrEmpty(dir)) dir = EffectiveOutDir();
+                if (string.IsNullOrEmpty(dir))
+                {
+                    Log("未能确定下载目录，请在设置页填写后再试。");
+                    AppDialog.Show(this,
+                        "还没有设置下载目录。\n\n请先在「设置」页选择下载目录，再点「打开下载目录」。",
+                        "未设置下载目录",
+                        System.Windows.MessageBoxButton.OK,
+                        System.Windows.MessageBoxImage.Information);
+                    return;
+                }
                 if (!Directory.Exists(dir))
                 {
                     Directory.CreateDirectory(dir);
@@ -904,7 +945,25 @@ namespace GeZi
             }
             catch (Exception ex)
             {
-                LogDetail("打开下载目录失败: " + ex.Message);
+                // 2026-12-28：不再只记 Detail 让用户看不到原因；给中文归因 + 权限提示。
+                string reason = ErrorText.Describe(ex);
+                Log("打不开下载目录：" + reason + "（" + dir + "）");
+                LogDetail("打开下载目录失败: " + ex);
+                try
+                {
+                    string hint = ErrorText.PermissionHint(ex);
+                    AppDialog.Show(this,
+                        "无法打开下载目录。\n\n原因：" + reason
+                        + (string.IsNullOrEmpty(hint) ? "" : "\n\n" + hint)
+                        + "\n\n路径：\n" + dir,
+                        "无法打开下载目录",
+                        System.Windows.MessageBoxButton.OK,
+                        System.Windows.MessageBoxImage.Information);
+                }
+                catch
+                {
+                    // 弹窗自身失败时不再抛回 UI 线程
+                }
             }
         }
 

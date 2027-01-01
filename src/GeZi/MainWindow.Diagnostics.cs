@@ -1,4 +1,4 @@
-// GeZi —— 多网盘下载器 (Multi-cloud downloader)
+﻿// GeZi —— 多网盘下载器 (Multi-cloud downloader)
 
 // MainWindow partial（拆分自 MainWindow.Log.cs）：诊断包导出、忙碌态与播放器状态显示
 
@@ -96,7 +96,7 @@ namespace GeZi
                         fatalSb.AppendLine();
                         fatalSb.AppendLine("===== startup-error.log（最近 " + take + " 行）=====");
                         for (int i = fatalLines.Length - take; i < fatalLines.Length; i++)
-                            fatalSb.AppendLine(fatalLines[i]);
+                            fatalSb.AppendLine(GeZi.Core.Support.PackRedactor.Redact(fatalLines[i]));
                         logText = (logText ?? "") + fatalSb.ToString();
                     }
                 }
@@ -110,23 +110,43 @@ namespace GeZi
 
                 var info = new List<KeyValuePair<string, string>>
                 {
-                    // 🚨2026-11-07：改报四家实际连接数，免误导。
-                    new KeyValuePair<string, string>("并发连接数（夸克/UC/阿里/迅雷）",
-                        string.Format("{0} / {1} / {2} / {3}",
+                    // 2026-12-28：八家全部列出；每任务独立，不再共享预算。
+                    new KeyValuePair<string, string>("单任务并发设置（夸克/UC/阿里/迅雷/移动/115/天翼/PikPak）",
+                        string.Format("{0} / {1} / {2} / {3} / {4} / {5} / {6} / {7}",
                             ThreadsFor(PanKind.Quark), ThreadsFor(PanKind.Uc),
-                            ThreadsFor(PanKind.Aliyun), ThreadsFor(PanKind.Xunlei))),
+                            ThreadsFor(PanKind.Aliyun), ThreadsFor(PanKind.Xunlei),
+                            ThreadsFor(PanKind.C139), ThreadsFor(PanKind.Pan115),
+                            ThreadsFor(PanKind.Tianyi), ThreadsFor(PanKind.PikPak))),
+                    new KeyValuePair<string, string>("协议选择（夸克/UC/阿里/迅雷/移动/115/天翼/PikPak）",
+                        string.Format("{0} / {1} / {2} / {3} / {4} / {5} / {6} / {7}",
+                            PanProtocolPolicy.Name(PanProtocolPolicy.For(PanKind.Quark)),
+                            PanProtocolPolicy.Name(PanProtocolPolicy.For(PanKind.Uc)),
+                            PanProtocolPolicy.Name(PanProtocolPolicy.For(PanKind.Aliyun)),
+                            PanProtocolPolicy.Name(PanProtocolPolicy.For(PanKind.Xunlei)),
+                            PanProtocolPolicy.Name(PanProtocolPolicy.For(PanKind.C139)),
+                            PanProtocolPolicy.Name(PanProtocolPolicy.For(PanKind.Pan115)),
+                            PanProtocolPolicy.Name(PanProtocolPolicy.For(PanKind.Tianyi)),
+                            PanProtocolPolicy.Name(PanProtocolPolicy.For(PanKind.PikPak)))),
                     new KeyValuePair<string, string>("同时下载任务数", EffectiveConcurrentTasks().ToString()),
                     // 2026-12-04（T54）：生效值入包。
                     new KeyValuePair<string, string>("全场限速",
                         _settings.MaxTotalSpeedKb > 0 ? (_settings.MaxTotalSpeedKb + " KB/s") : "不限"),
-                    new KeyValuePair<string, string>("慢连接下限（夸克/UC/阿里/迅雷）",
-                        string.Format("{0} / {1} / {2} / {3}",
+                    new KeyValuePair<string, string>("慢连接下限（H1.1，夸克/UC/阿里/迅雷/移动/115/天翼/PikPak）",
+                        string.Format("{0} / {1} / {2} / {3} / {4} / {5} / {6} / {7}",
                             Util.FormatSize(SlowFloorFor(PanKind.Quark)),
                             Util.FormatSize(SlowFloorFor(PanKind.Uc)),
                             Util.FormatSize(SlowFloorFor(PanKind.Aliyun)),
-                            Util.FormatSize(SlowFloorFor(PanKind.Xunlei)))),
+                            Util.FormatSize(SlowFloorFor(PanKind.Xunlei)),
+                            Util.FormatSize(SlowFloorFor(PanKind.C139)),
+                            Util.FormatSize(SlowFloorFor(PanKind.Pan115)),
+                            Util.FormatSize(SlowFloorFor(PanKind.Tianyi)),
+                            Util.FormatSize(SlowFloorFor(PanKind.PikPak)))),
+                    new KeyValuePair<string, string>("H2 慢连接下限",
+                        Util.FormatSize(GeZi.DownloadEngine.FusionDownloader.H2SlowFloorBps)),
                     new KeyValuePair<string, string>("机械盘并发上限", _settings.HddMaxConcurrency.ToString()),
                     new KeyValuePair<string, string>("下载目录", _settings.OutDir ?? ""),
+                    new KeyValuePair<string, string>("下载目录可写", DescribeOutDirWritable()),
+                    new KeyValuePair<string, string>("下载目录剩余空间", DescribeOutDirFreeSpace()),
                     // 2026-11-22：介质/落盘入包。
                     new KeyValuePair<string, string>("下载目录磁盘介质", DescribeOutDirMedia()),
                     new KeyValuePair<string, string>("落盘方式", DescribeStorageModeChoice()),
@@ -139,7 +159,7 @@ namespace GeZi
                     new KeyValuePair<string, string>("使用系统代理", _settings.UseSystemProxy ? "开" : "关"),
                     new KeyValuePair<string, string>("主题", _settings.Theme.ToString()),
                     new KeyValuePair<string, string>("已登录", string.IsNullOrEmpty(_settings.Who) ? "否" : "是"),
-                    new KeyValuePair<string, string>("全局连接预算",
+                    new KeyValuePair<string, string>("单任务线程上限（每任务独立，最高 2048）",
                         ThreadAllocator.DefaultBudget.ToString()),
                 };
 
@@ -181,22 +201,18 @@ namespace GeZi
                         if (index >= 30) break;
                         if (t == null) continue;
 
-                        bool interesting =
-                            !string.IsNullOrEmpty(t.Error)
-                            || (t.State == JobState.Downloading && t.Speed < 1)
-                            || t.State == JobState.Paused
-                            || t.State == JobState.Cancelling;
-                        if (!interesting) continue;
-
+                        // 2026-12-28：多任务总览列全部任务（最多 30 条），不再只列 interesting。
                         index++;
                         info.Add(new KeyValuePair<string, string>(
                             "任务现场 " + index.ToString("00"),
-                            string.Format("{0} | {1} | {2} | {3}/{4} | {5}/s | 连接 {6} | {7}",
+                            string.Format("{0} | {1} | {2} | {3}/{4} | {5}/s | 设置 {6} | 连接 {7} | 阶段 {8} | {9}",
                                 t.Name, t.PanGroup, t.State,
                                 Util.FormatSize(t.Done), Util.FormatSize(t.Total),
                                 Util.FormatSize((long)t.Speed),
+                                t.Job != null ? t.Job.Threads : 0,
                                 t.ActiveConnections,
-                                string.IsNullOrEmpty(t.Error) ? "(无错误)" : t.Error)));
+                                string.IsNullOrEmpty(t.Phase) ? "-" : t.Phase,
+                                string.IsNullOrEmpty(t.Error) ? "(无)" : t.Error)));
                     }
                 }
                 catch
@@ -223,6 +239,40 @@ namespace GeZi
             catch (Exception ex)
             {
                 LogDetail("导出诊断包失败: " + ex.Message);
+            }
+        }
+
+        /// <summary>诊断包用：下载目录当前是否可写，失败时带具体原因。</summary>
+        private string DescribeOutDirWritable()
+        {
+            try
+            {
+                string why;
+                bool ok = Util.IsWritable(_settings != null ? _settings.OutDir : null, out why);
+                return ok ? "是" : "否（" + (string.IsNullOrEmpty(why) ? "未知原因" : why) + "）";
+            }
+            catch (Exception ex)
+            {
+                return "(探测失败: " + ex.Message + ")";
+            }
+        }
+
+        /// <summary>诊断包用：下载目录所在磁盘的可用空间。</summary>
+        private string DescribeOutDirFreeSpace()
+        {
+            try
+            {
+                string dir = _settings != null ? _settings.OutDir : null;
+                if (string.IsNullOrEmpty(dir)) return "(下载目录未设置)";
+                string root = Path.GetPathRoot(Path.GetFullPath(dir));
+                if (string.IsNullOrEmpty(root)) return "(无法识别盘符)";
+                var di = new DriveInfo(root);
+                if (!di.IsReady) return "(磁盘未就绪)";
+                return "可用 " + Util.FormatSize(di.AvailableFreeSpace) + " / 总 " + Util.FormatSize(di.TotalSize);
+            }
+            catch (Exception ex)
+            {
+                return "(探测失败: " + ex.Message + ")";
             }
         }
 
@@ -381,8 +431,8 @@ namespace GeZi
             }
             if (threads.Length > 12) sb.Append("…");
             LogDetail(string.Format(
-                "已按文件大小分配连接数（总预算 {0}）：{1} —— 大文件多分、小文件少分，每文件不低于 {2} 路。",
-                DownloadConnBudget, sb, MinThreadsPerFile));
+                "已按网盘设置分配并发（每任务独立，最高 {0}）：{1} —— 实际活跃流由自适应控制器按吞吐/重传/内存调整。",
+                DownloadConnBudget, sb));
         }
 
         private void OnDiagnostics(DiagnosticsSnapshot snap)
@@ -515,6 +565,11 @@ namespace GeZi
                         _settingsPage.PlayerStatusDot.SetResourceReference(
                             System.Windows.Shapes.Shape.FillProperty, "WarningBrush");
                     }
+                    if (_settingsPage.PlayerStatusBadge != null)
+                    {
+                        _settingsPage.PlayerStatusBadge.SetResourceReference(
+                            Border.BackgroundProperty, "WarningLightBrush");
+                    }
                     _settingsPage.GetVlcBtn.Visibility = System.Windows.Visibility.Visible;
                     if (_settingsPage.PlayerVersionBadge != null) _settingsPage.PlayerVersionBadge.Visibility = System.Windows.Visibility.Collapsed;
                 }
@@ -530,6 +585,11 @@ namespace GeZi
                     {
                         _settingsPage.PlayerStatusDot.SetResourceReference(
                             System.Windows.Shapes.Shape.FillProperty, "SuccessBrush");
+                    }
+                    if (_settingsPage.PlayerStatusBadge != null)
+                    {
+                        _settingsPage.PlayerStatusBadge.SetResourceReference(
+                            Border.BackgroundProperty, "SurfaceSunkenBrush");
                     }
                     _settingsPage.GetVlcBtn.Visibility = System.Windows.Visibility.Collapsed;
                     // 2026-12-25：标题行右侧显示 VLC 版本徽章（读 exe 文件版本，取前三段）。
@@ -574,6 +634,11 @@ namespace GeZi
                 {
                     _settingsPage.PlayerStatusDot.SetResourceReference(
                         System.Windows.Shapes.Shape.FillProperty, "DangerBrush");
+                }
+                if (_settingsPage.PlayerStatusBadge != null)
+                {
+                    _settingsPage.PlayerStatusBadge.SetResourceReference(
+                        Border.BackgroundProperty, "DangerLightBrush");
                 }
             }
         }

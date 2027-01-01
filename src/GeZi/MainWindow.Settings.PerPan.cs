@@ -54,6 +54,7 @@ namespace GeZi
         internal void OnLinkPoolChanged(object sender, RoutedEventArgs e)
         {
             if (_applyingSettings) return;
+            if (BlockSettingsWhenBusy(sender)) return;
             try
             {
                 bool on = _settingsPage.LinkPoolOnRadio.IsChecked == true;
@@ -140,7 +141,8 @@ namespace GeZi
             }
             finally
             {
-                _dirLoadingMore = false;
+                if (token == _dirLoadToken)
+                    _dirLoadingMore = false;
                 UpdateDirMoreHint();
             }
         }
@@ -172,7 +174,7 @@ namespace GeZi
                         // 🚨 2026-11-03：把原始分享链接与转存 fid 也带上，
                         //   续传记录靠它们实现「百分百可恢复」。
                         ShareUrl = _share.ShareUrl,
-                        SavedFid = link.StoredFileId ?? link.StoredId,
+                        SavedFid = LinkPick.SavedFidOf(link),
                         // f.RelDir 是「相对当前浏览目录」的，拼上 shareDir 才是「相对分享进入点」的完整路径
                         Passcode = passcode, StartFid = startFid,
                         ShareRelDir = Path.Combine(shareDir, f.RelDir ?? ""),
@@ -184,7 +186,7 @@ namespace GeZi
                     };
                     // 阿里/迅雷分享取链会先转存一份，这个 id 要留到任务结束再删。
                     // ⚠️ 必须走 NoteStored：它同时落盘，崩溃后下次启动能补删。
-                    NoteStored(item, _share.Kind, link.StoredId);
+                    NoteStored(item, _share.Kind, LinkPick.CleanupIdOf(link));
                     items.Add(item);
                 }
                 else
@@ -211,7 +213,11 @@ namespace GeZi
             {
                 foreach (var l in links)
                 {
-                    if (l == null || string.IsNullOrEmpty(l.Fid)) continue;
+                    if (l == null) continue;
+                    string cleanupId = LinkPick.CleanupIdOf(l);
+                    if (!string.IsNullOrEmpty(cleanupId))
+                        NoteStoredId(_share.Kind, cleanupId);
+                    if (string.IsNullOrEmpty(l.Fid)) continue;
                     if (!byFid.ContainsKey(l.Fid)) byFid[l.Fid] = l;
                 }
             }
@@ -232,7 +238,7 @@ namespace GeZi
                     GuestCookie = link.GuestCookie,
                     MaxConnections = link.MaxConnections,
                     ShareUrl = _share.ShareUrl,
-                    SavedFid = link.StoredFileId ?? link.StoredId,
+                    SavedFid = LinkPick.SavedFidOf(link),
                     Passcode = passcode, StartFid = startFid,
                     ShareRelDir = Path.Combine(shareDir, f.RelDir ?? ""),
                     StoredKind = _share.Kind,
@@ -240,9 +246,11 @@ namespace GeZi
                     PanKind = _share.Kind,
                     AccountKey = ComputeAccountTag((int)_share.Kind),
                 };
-                NoteStored(item, _share.Kind, link.StoredId);
+                NoteStored(item, _share.Kind, LinkPick.CleanupIdOf(link));
                 items.Add(item);
             }
+            if (items.Count == 0 && files.Count > 0)
+                throw new QuarkApiException("没有取到任何直链，请检查分享文件/账号状态后重试");
             return items;
         }
 
@@ -251,8 +259,12 @@ namespace GeZi
             if (string.IsNullOrEmpty(message)) return false;
             string m = message.ToLowerInvariant();
             return m.Contains("空间不足") || m.Contains("容量不足") || m.Contains("空间已满")
-                || m.Contains("容量已满") || m.Contains("no space") || m.Contains("not enough space")
-                || m.Contains("insufficient") || m.Contains("quota") || m.Contains("storage full")
+                || m.Contains("容量已满") || m.Contains("容量") || m.Contains("capacity")
+                || m.Contains("no space") || m.Contains("not enough space")
+                || m.Contains("insufficient storage") || m.Contains("insufficient space")
+                || m.Contains("insufficient quota") || m.Contains("insufficient capacity")
+                || m.Contains("quota") || m.Contains("storage full")
+                || m.Contains("storage is full") || m.Contains("space limit")
                 || m.Contains("disk full") || m.Contains("超出容量") || m.Contains("超出空间");
         }
 
@@ -273,10 +285,7 @@ namespace GeZi
 
             string toFid = await EnsureFolderAsync(QuarkConstants.DefaultFolder);
             if (string.IsNullOrEmpty(toFid))
-            {
-                Log("无法创建中转文件夹，转存失败");
-                return items;
-            }
+                throw new QuarkApiException("无法创建中转文件夹，请检查登录态/空间后重试");
 
             // 转存失败（非容量类）的批次，循环结束后统一走免转存兜底。
             var failedBatches = new List<List<ShareFileItem>>();
@@ -310,6 +319,13 @@ namespace GeZi
                     continue;
                 }
 
+                if (newFids.Count == 0)
+                {
+                    Log("转存后未返回文件 ID，本批改走免转存兜底");
+                    failedBatches.Add(batch);
+                    continue;
+                }
+
                 if (newFids.Count > 0)
                 {
                     // 🚨 转存**一旦成功就立刻登记待清理** —— 不能像原来那样等到本批循环
@@ -319,6 +335,8 @@ namespace GeZi
                         foreach (var f in newFids)
                             _pendingCleanupFids.Add(cleanupKind + "|" + f);
                     }
+                    foreach (var f in newFids)
+                        NoteStoredId(_share.Kind, f);
 
                     ct.ThrowIfCancellationRequested();
 
@@ -343,7 +361,8 @@ namespace GeZi
                         newFids = await ResolveSavedFidsAsync(toFid, newFids);
                         if (newFids.Count == 0)
                         {
-                            LogDetail("转存后校验：目标目录里找不到刚转存的文件，本批跳过");
+                            LogDetail("转存后校验：目标目录里找不到刚转存的文件，本批改走免转存兜底");
+                            failedBatches.Add(batch);
                             continue;
                         }
                         targets = new List<LinkTarget>();
@@ -358,6 +377,7 @@ namespace GeZi
                         urlOf = await FetchUrlsWithRetryAsync(targets, fromShare: false, ct: ct, transit: true);
                     }
 
+                    int addedBefore = items.Count;
                     for (int j = 0; j < newFids.Count && j < batch.Count; j++)
                     {
                         DownloadLink link;
@@ -386,6 +406,8 @@ namespace GeZi
                         else
                             LogDetail("无直链: " + batch[j].Name);
                     }
+                    if (items.Count == addedBefore)
+                        failedBatches.Add(batch);
                 }
             }
 
@@ -432,23 +454,41 @@ namespace GeZi
         /// <summary>2026-12-20：把配置里的 per-pan 连接数回填到八段选择器上。</summary>
         private void SyncPanThreadRadios()
         {
-            SyncOnePanThreadRadio(_settingsPage.PanThreadQuarkRadio, "夸克网盘", _settings.ThreadsQuark);
-            SyncOnePanThreadRadio(_settingsPage.PanThreadUcRadio, "UC 网盘", _settings.ThreadsUc);
-            SyncOnePanThreadRadio(_settingsPage.PanThreadAliyunRadio, "阿里云盘", _settings.ThreadsAliyun);
-            SyncOnePanThreadRadio(_settingsPage.PanThreadXunleiRadio, "迅雷云盘", _settings.ThreadsXunlei);
-            SyncOnePanThreadRadio(_settingsPage.PanThreadC139Radio, "移动云盘", _settings.ThreadsC139);
-            SyncOnePanThreadRadio(_settingsPage.PanThreadPan115Radio, "115网盘", _settings.ThreadsPan115);
-            SyncOnePanThreadRadio(_settingsPage.PanThreadTianyiRadio, "天翼云盘", _settings.ThreadsTianyi);
-            SyncOnePanThreadRadio(_settingsPage.PanThreadPikPakRadio, "PikPak", _settings.ThreadsPikPak);
+            SyncOnePanThreadRadio(_settingsPage.PanThreadQuarkRadio, "夸克网盘", _settings.ThreadsQuark, _settings.ProtocolQuark);
+            SyncOnePanThreadRadio(_settingsPage.PanThreadUcRadio, "UC 网盘", _settings.ThreadsUc, _settings.ProtocolUc);
+            SyncOnePanThreadRadio(_settingsPage.PanThreadAliyunRadio, "阿里云盘", _settings.ThreadsAliyun, _settings.ProtocolAliyun);
+            SyncOnePanThreadRadio(_settingsPage.PanThreadXunleiRadio, "迅雷云盘", _settings.ThreadsXunlei, _settings.ProtocolXunlei);
+            SyncOnePanThreadRadio(_settingsPage.PanThreadC139Radio, "移动云盘", _settings.ThreadsC139, _settings.ProtocolC139);
+            SyncOnePanThreadRadio(_settingsPage.PanThreadPan115Radio, "115网盘", _settings.ThreadsPan115, _settings.ProtocolPan115);
+            SyncOnePanThreadRadio(_settingsPage.PanThreadTianyiRadio, "天翼云盘", _settings.ThreadsTianyi, _settings.ProtocolTianyi);
+            SyncOnePanThreadRadio(_settingsPage.PanThreadPikPakRadio, "PikPak", _settings.ThreadsPikPak, _settings.ProtocolPikPak);
         }
 
         /// <summary>单段回填：只写 ToolTip，不动 IsChecked（理由见 SyncPanThreadRadios）。</summary>
-        private static void SyncOnePanThreadRadio(RadioButton radio, string name, int configured)
+        private static void SyncOnePanThreadRadio(RadioButton radio, string name, int configured, int protocol)
         {
             if (radio == null) return;
-            radio.ToolTip = configured > 0
-                ? name + "：已配置 " + configured + " 路，点击调整"
-                : name + "：未单独配置，按默认值跑，点击设置";
+            string proto = PanProtocolPolicy.Name(protocol);
+            radio.ToolTip = (configured > 0
+                ? name + "：已配置 " + configured + " 路"
+                : name + "：未单独配置，按默认值跑")
+                + " · 协议 " + proto + "，点击设置";
+        }
+
+        /// <summary>读某家网盘的协议选择（0=自动，1=H1，2=H2）。</summary>
+        private int ReadPerPanProtocol(PanKind kind)
+        {
+            switch (kind)
+            {
+                case PanKind.Uc: return PanProtocolPolicy.Normalize(_settings.ProtocolUc);
+                case PanKind.Aliyun: return PanProtocolPolicy.Normalize(_settings.ProtocolAliyun);
+                case PanKind.Xunlei: return PanProtocolPolicy.Normalize(_settings.ProtocolXunlei);
+                case PanKind.C139: return PanProtocolPolicy.Normalize(_settings.ProtocolC139);
+                case PanKind.Pan115: return PanProtocolPolicy.Normalize(_settings.ProtocolPan115);
+                case PanKind.Tianyi: return PanProtocolPolicy.Normalize(_settings.ProtocolTianyi);
+                case PanKind.PikPak: return PanProtocolPolicy.Normalize(_settings.ProtocolPikPak);
+                default: return PanProtocolPolicy.Normalize(_settings.ProtocolQuark);
+            }
         }
 
         /// <summary>点四段网盘选择器的某一段：该段自己反色（RadioButton 模板）， 然后打开**这一家**的连接数弹窗。</summary>
@@ -513,13 +553,13 @@ namespace GeZi
             var dlg = new Window
             {
                 Owner = this,
-                Title = name + "连接数",
+                Title = name + "设置",
                 ResizeMode = ResizeMode.NoResize,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner,
             };
             // 216 → 240：下拉框下面多了一行辅助说明（helper text），
             // 不加高度的话会把按钮行顶出窗口底部。
-            DialogChrome.StyleWindow(dlg, 420, 268);
+            DialogChrome.StyleWindow(dlg, 440, 268);
             // 白底：现代 modal 的内容区是「一张纸」，不是灰底上再摆一张白卡。
             var surface = TryFindResource("SurfaceBrush") as Brush;
             if (surface != null) dlg.Background = surface;
@@ -529,13 +569,7 @@ namespace GeZi
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });   // 表单
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });   // 按钮
 
-            var hint = new TextBlock
-            {
-                Text = hintText,
-                FontSize = 12,
-                TextWrapping = TextWrapping.Wrap,
-            };
-            hint.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+            var hint = DialogChrome.Tip(hintText);
             Grid.SetRow(hint, 0);
             root.Children.Add(hint);
 
@@ -545,10 +579,10 @@ namespace GeZi
                     ? SpeedTier.VisiblePresets(Pan115ThreadPresets, _settings.SpeedTier)
                     : SpeedTier.VisiblePresets(ThreadPresets, _settings.SpeedTier);
 
-            var form = new StackPanel { Margin = new Thickness(0, 20, 0, 0) };
+            var form = new StackPanel { Margin = new Thickness(0, 16, 0, 0) };
 
-            // 2026-12-26（用户：「这个窗口的其他内容你也需要改我让它变好看」）：
-            // 按 iOS UIPickerView 的层次：上方标签「连接数」→ 浅灰底滚轮 → 下方居中当前值（粗体）→ 辅助说明。
+            // 2027-01-01：连接数区域改成「标签 + 浅灰滚轮容器 + 大号当前值 + 默认徽标」，
+            // 与协议分段统一成 iOS 设置面板的层次。
             var label = new TextBlock
             {
                 Text = "连接数",
@@ -558,59 +592,179 @@ namespace GeZi
             label.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
             form.Children.Add(label);
 
-            var valueText = new TextBlock
-            {
-                FontSize = 13,
-                FontWeight = FontWeights.SemiBold,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 8, 0, 0),
-            };
-            valueText.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
-
             int def = DefaultThreadsFor(kind);
             int initial = PresetIndexIn(presets, ThreadsFor(kind));
             if (initial < 0) initial = 0;
 
-            // 2026-12-26（用户：「我是让你用那种大厂的横向滚轮选择器的做法不是让你改成另一个」）：
-            // 恢复横向滚轮选择器（iOS UIPickerView / Android NumberPicker 的横向版：选中项居中放大 + 白底胶囊 + 两侧渐隐 + 吸附）。
-            // 外面包一层浅灰圆角容器（像 iOS 滚轮的浅灰底），与弹窗白底区分开。
             var labels = new List<string>(presets.Length);
             foreach (int v in presets) labels.Add(v.ToString());
 
             var wheelHost = new Border
             {
-                CornerRadius = new CornerRadius(12),
-                Padding = new Thickness(4),
-                Margin = new Thickness(0, 6, 0, 0),
+                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(6),
+                Margin = new Thickness(0, 8, 0, 0),
+                BorderThickness = new Thickness(1),
             };
             wheelHost.SetResourceReference(Border.BackgroundProperty, "SurfaceSunkenBrush");
+            wheelHost.SetResourceReference(Border.BorderBrushProperty, "BorderBrushSoft");
 
             var picker = new GeZi.Controls.HorizontalWheelPicker();
             picker.SetItems(labels, initial);
             wheelHost.Child = picker;
             form.Children.Add(wheelHost);
 
+            var valueRow = new Grid
+            {
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 10, 0, 0),
+            };
+            valueRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            valueRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            valueRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var valueNumber = new TextBlock
+            {
+                FontSize = 20,
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            valueNumber.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
+            var valueUnit = new TextBlock
+            {
+                Text = "条",
+                FontSize = 12,
+                Margin = new Thickness(4, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Bottom,
+            };
+            valueUnit.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+            var valueMain = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            valueMain.Children.Add(valueNumber);
+            valueMain.Children.Add(valueUnit);
+            Grid.SetColumn(valueMain, 1);
+            valueRow.Children.Add(valueMain);
+
+            var defaultBadgeText = new TextBlock { Text = "默认", FontSize = 10.5 };
+            defaultBadgeText.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+            var defaultBadge = new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(6, 2, 6, 2),
+                Margin = new Thickness(8, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Visibility = Visibility.Collapsed,
+                Child = defaultBadgeText,
+            };
+            defaultBadge.SetResourceReference(Border.BackgroundProperty, "SurfaceSunkenBrush");
+            Grid.SetColumn(defaultBadge, 2);
+            valueRow.Children.Add(defaultBadge);
+
+            // 左侧同尺寸占位：默认徽标显示时让「数字 + 条」保持居中，不往左偏。
+            var defaultBadgeSpacer = new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(6, 2, 6, 2),
+                Margin = new Thickness(0, 0, 8, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Visibility = Visibility.Collapsed,
+                Child = new TextBlock { Text = "默认", FontSize = 10.5 },
+            };
+            Grid.SetColumn(defaultBadgeSpacer, 0);
+            valueRow.Children.Add(defaultBadgeSpacer);
+            form.Children.Add(valueRow);
+
             Action syncValueText = () =>
             {
                 int i = picker.SelectedIndex;
-                if (i < 0 || i >= presets.Length) { valueText.Text = ""; return; }
-                valueText.Text = presets[i] + " 条" + (presets[i] == def ? "  ·  默认" : "");
+                if (i < 0 || i >= presets.Length)
+                {
+                    valueNumber.Text = "";
+                    defaultBadge.Visibility = Visibility.Collapsed;
+                    defaultBadgeSpacer.Visibility = Visibility.Collapsed;
+                    return;
+                }
+                valueNumber.Text = presets[i].ToString();
+                bool isDefault = presets[i] == def;
+                defaultBadge.Visibility = isDefault ? Visibility.Visible : Visibility.Collapsed;
+                defaultBadgeSpacer.Visibility = isDefault ? Visibility.Hidden : Visibility.Collapsed;
             };
             syncValueText();
-
-            form.Children.Add(valueText);
 
             // 2026-12-05 用户要求：把那句话放成下拉框的辅助说明（helper text）。
             var boxTip = new TextBlock
             {
                 Text = "并非线程越多越快，大多时用默认即可",
                 FontSize = 11.5,
-                Margin = new Thickness(0, 6, 0, 0),
+                Margin = new Thickness(0, 8, 0, 0),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextWrapping = TextWrapping.Wrap,
             };
             boxTip.SetResourceReference(TextBlock.ForegroundProperty, "TextTertiaryBrush");
             form.Children.Add(boxTip);
+
+            // 2026-12-31：每网盘协议选择（自动 / H1 / H2），默认自动。
+            var protoLabel = new TextBlock
+            {
+                Text = "协议",
+                FontSize = 12,
+                Margin = new Thickness(0, 16, 0, 0),
+            };
+            protoLabel.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+            form.Children.Add(protoLabel);
+
+            var protoHost = new Border
+            {
+                CornerRadius = new CornerRadius(10),
+                Height = 38,
+                Padding = new Thickness(3),
+                Margin = new Thickness(0, 8, 0, 0),
+            };
+            protoHost.SetResourceReference(Border.BackgroundProperty, "SurfaceSunkenBrush");
+
+            var protoGrid = new Grid();
+            protoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            protoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            protoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            int currentProtocol = ReadPerPanProtocol(kind);
+            string protoGroup = "PanProtocol_" + kind;
+            string[] protoNames = { "自动", "H1", "H2" };
+            string[] protoTips = { "自动：按服务器自动识别", "H1：强制 HTTP/1.1", "H2：强制 HTTP/2" };
+            int[] protoValues = { PanProtocolPolicy.Auto, PanProtocolPolicy.H1, PanProtocolPolicy.H2 };
+            var protoStyle = TryFindResource("PanProtocolSegment") as Style;
+            var protoButtons = new List<RadioButton>();
+            for (int i = 0; i < 3; i++)
+            {
+                int value = protoValues[i];
+                var rb = new RadioButton
+                {
+                    GroupName = protoGroup,
+                    IsChecked = currentProtocol == value,
+                    ToolTip = protoTips[i],
+                    Content = new TextBlock
+                    {
+                        Text = protoNames[i],
+                        FontSize = 12.5,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center,
+                    },
+                };
+                if (protoStyle != null) rb.Style = protoStyle;
+                rb.Checked += (s2, e2) =>
+                {
+                    if (ReadPerPanProtocol(kind) == value) return;
+                    WritePerPanProtocol(kind, value);
+                };
+                Grid.SetColumn(rb, i);
+                protoGrid.Children.Add(rb);
+                protoButtons.Add(rb);
+            }
+            protoHost.Child = protoGrid;
+            form.Children.Add(protoHost);
 
             Grid.SetRow(form, 1);
             root.Children.Add(form);
@@ -624,18 +778,17 @@ namespace GeZi
                 int chosen = presets[picker.SelectedIndex];
                 int prev = ThreadsFor(kind);
 
-                // 夸克是按连接线性加速的（文件里写明），加连接基本只有收益；
-                if (chosen > def && kind != PanKind.Quark)
+                // 2027-01-01（用户）：八家网盘统一处理；超过默认值就提示，文案不再带网盘名。
+                if (chosen > def)
                 {
-                    // 2026-12-22（用户）：文案改成正常弹窗话术 + 加「此后不再提示」，
-                    // 按网盘分别记住：勾过的网盘不再弹，其它网盘照常弹。
-                    bool skipped = _settings.ThreadRiskWarnSkipped != null
-                        && _settings.ThreadRiskWarnSkipped.Contains(kind.ToString());
+                    bool skipped = _settings.ThreadRiskWarnSkippedAll
+                        || (_settings.ThreadRiskWarnSkipped != null
+                            && _settings.ThreadRiskWarnSkipped.Count > 0);
                     if (!skipped)
                     {
                         bool dontAsk;
                         var warn = AppDialog.ShowWithDontAsk(dlg,
-                            "将「" + name + "」的单文件并发数从 " + def + " 调到 " + chosen + "。\n"
+                            "将单文件并发数从 " + def + " 调到 " + chosen + "。\n"
                             + "并发过高时，网盘可能限速甚至临时封禁，建议保持默认值。",
                             "确认调高并发数",
                             "仍然调高", "保持默认",
@@ -651,10 +804,9 @@ namespace GeZi
                         }
                         if (dontAsk)
                         {
-                            if (_settings.ThreadRiskWarnSkipped == null)
-                                _settings.ThreadRiskWarnSkipped = new List<string>();
-                            if (!_settings.ThreadRiskWarnSkipped.Contains(kind.ToString()))
-                                _settings.ThreadRiskWarnSkipped.Add(kind.ToString());
+                            _settings.ThreadRiskWarnSkippedAll = true;
+                            if (_settings.ThreadRiskWarnSkipped != null)
+                                _settings.ThreadRiskWarnSkipped.Clear();
                             SettingsStore.Save(_settings);
                         }
                     }
@@ -665,14 +817,14 @@ namespace GeZi
 
             // 分隔线 + 右对齐按钮：完成是实心主按钮，恢复默认是文字按钮。
             // 2026-12-26（用户：「下方就俩按钮为什么他的背景会占上下这么宽的空间」）：收紧底部间距。
-            var footer = new StackPanel { Margin = new Thickness(0, 14, 0, 0) };
-            var divider = new Border { Height = 1, Margin = new Thickness(0, 0, 0, 10) };
+            var footer = new StackPanel { Margin = new Thickness(0, 16, 0, 0) };
+            var divider = new Border { Height = 1, Margin = new Thickness(0, 0, 0, 12) };
             divider.SetResourceReference(Border.BackgroundProperty, "BorderBrushSoft");
             footer.Children.Add(divider);
 
             var resetBtn = DialogChrome.SecondaryButton("恢复默认");
             resetBtn.ToolTip = "恢复成按这家服务端上限取好的默认值";
-            var okBtn = new Button { Content = "完成", MinWidth = 88 };
+            var okBtn = new Button { Content = "完成", MinWidth = 96 };
             var primaryStyle = TryFindResource("PrimaryButton") as Style;
             if (primaryStyle != null) okBtn.Style = primaryStyle;
             okBtn.Click += (s2, e2) => { dlg.Close(); };
@@ -716,6 +868,30 @@ namespace GeZi
             // 2026-12-26（用户：「一直按着左键或右键切换的速度就会变快」）：按住连发（IsRepeat）直接跳档，不再等 220ms 吸附动画。
             dlg.PreviewKeyDown += (s2, e2) =>
             {
+                if (e2.Key == Key.Left || e2.Key == Key.Right)
+                {
+                    RadioButton focusedProto = null;
+                    foreach (var rb in protoButtons)
+                    {
+                        if (rb.IsKeyboardFocusWithin)
+                        {
+                            focusedProto = rb;
+                            break;
+                        }
+                    }
+                    if (focusedProto != null)
+                    {
+                        int idx = protoButtons.IndexOf(focusedProto);
+                        int next = e2.Key == Key.Left ? idx - 1 : idx + 1;
+                        if (next >= 0 && next < protoButtons.Count)
+                        {
+                            protoButtons[next].IsChecked = true;
+                            protoButtons[next].Focus();
+                        }
+                        e2.Handled = true;
+                        return;
+                    }
+                }
                 int cur = picker.SelectedIndex;
                 if (cur < 0) return;
                 if (e2.Key == Key.Left && cur > 0)
@@ -732,8 +908,27 @@ namespace GeZi
 
             dlg.Content = root;
             // 2026-12-06：按内容取高度 —— 写死 268 会在「完成」下面留一大片空白（用户截图指出）。
-            DialogChrome.FitToContent(dlg, root, 420);
+            DialogChrome.FitToContent(dlg, root, 440);
             dlg.ShowDialog();
+        }
+
+        /// <summary>写一个网盘的协议选择并即时落盘 + 重建策略。</summary>
+        private void WritePerPanProtocol(PanKind kind, int value)
+        {
+            value = PanProtocolPolicy.Normalize(value);
+            switch (kind)
+            {
+                case PanKind.Uc: _settings.ProtocolUc = value; break;
+                case PanKind.Aliyun: _settings.ProtocolAliyun = value; break;
+                case PanKind.Xunlei: _settings.ProtocolXunlei = value; break;
+                case PanKind.C139: _settings.ProtocolC139 = value; break;
+                case PanKind.Pan115: _settings.ProtocolPan115 = value; break;
+                case PanKind.Tianyi: _settings.ProtocolTianyi = value; break;
+                case PanKind.PikPak: _settings.ProtocolPikPak = value; break;
+                default: _settings.ProtocolQuark = value; break;
+            }
+            ApplySettings();
+            SyncPanThreadRadios();
         }
 
         /// <summary>写一个网盘的线程覆盖值并即时落盘 + 重建调度器。</summary>

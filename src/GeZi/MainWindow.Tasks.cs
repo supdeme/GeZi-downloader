@@ -1,4 +1,4 @@
-// GeZi —— 多网盘下载器 (Multi-cloud downloader)
+﻿// GeZi —— 多网盘下载器 (Multi-cloud downloader)
 
 // MainWindow partial（2026-10-24）
 
@@ -239,6 +239,16 @@ namespace GeZi
                 }
             }
 
+            /// <summary>取链循环正常结束：不再有未启动的块；返回 true 表示当前已无在跑块，可立刻收尾。</summary>
+            public bool Seal()
+            {
+                lock (_sync)
+                {
+                    _chunksLeft = 0;
+                    return _chunksActive == 0;
+                }
+            }
+
             /// <summary>取链提前结束（取消/异常）时把没启动的块作废；返回 true 表示可以立刻收尾。</summary>
             public bool AbortRemaining()
             {
@@ -357,7 +367,14 @@ namespace GeZi
         {
             // 🚨2026-11-22：磁盘不足原只在下半程 IOException 才失败。
             if (!EnsureDiskSpaceForJobs(jobs))
+            {
+                if (chain != null && chain.NotifyChunkDone())
+                {
+                    try { await FinishBatchAsync(chain.AllJobs).ConfigureAwait(true); }
+                    catch (Exception ex) { Log("收尾异常: " + ex.Message); }
+                }
                 return;
+            }
 
             var progress = new Progress<JobUpdate>(OnJobUpdate);
             // scheduler 存局部。
@@ -426,9 +443,9 @@ namespace GeZi
                 else if (ok > 0 && fail == 0)
                     Log(string.Format("全部完成：{0} 个文件已下载完成。", ok) + skipNote);
                 else if (ok > 0)
-                    Log(string.Format("下载结束：{0} 个完成，{1} 个未完成。", ok, fail) + skipNote);
+                    Log(string.Format("下载结束：{0} 个完成，{1} 个未完成（进度已保留，可继续/重试）。", ok, fail) + skipNote);
                 else if (fail > 0)
-                    Log(string.Format("下载失败：{0} 个文件未能完成，请查看任务列表。", fail) + skipNote);
+                    Log(string.Format("下载结束：{0} 个文件未完成（进度已保留，可继续/重试）。", fail) + skipNote);
                 else
                     Log(string.Format("已跳过 {0} 个重复任务（同一文件已在下载中）。", skipped));
             }
@@ -569,12 +586,15 @@ namespace GeZi
                 && item.Job != null && item.Job.Pause.IsPaused;
             if (!keepPaused)
             {
-                // 2026-12-04：失败打时间戳；离开即清，免沿用旧时间。
-                if (u.State == JobState.Failed && item.State != JobState.Failed)
+                // 2026-12-28：永不判失败；Failed/Paused+Error 都按「可继续」处理，打时间戳供自动重试。
+                bool needsContinue = u.State == JobState.Failed
+                    || (u.State == JobState.Paused && !string.IsNullOrEmpty(u.Error));
+                if (needsContinue && !(item.State == JobState.Failed
+                    || (item.State == JobState.Paused && !string.IsNullOrEmpty(item.Error))))
                 {
                     item.FailedAtUtc = DateTime.UtcNow;
                 }
-                else if (u.State != JobState.Failed)
+                else if (!needsContinue)
                 {
                     item.FailedAtUtc = DateTime.MinValue;
                 }
@@ -582,7 +602,7 @@ namespace GeZi
                 item.State = u.State;
 
                 // 2026-12-20：磁盘写满补弹窗。
-                if (u.State == JobState.Failed && !item.SpaceWarned && !string.IsNullOrEmpty(u.Error)
+                if (needsContinue && !item.SpaceWarned && !string.IsNullOrEmpty(u.Error)
                     && (u.Error.IndexOf("not enough space", StringComparison.OrdinalIgnoreCase) >= 0
                         || u.Error.IndexOf("disk full", StringComparison.OrdinalIgnoreCase) >= 0))
                 {
@@ -600,17 +620,21 @@ namespace GeZi
             // 🚨界面人话，日志原文。
             string rawError = u.Error ?? "";
             item.Error = rawError.Length == 0 ? "" : ErrorText.DescribeDownloadError(rawError);
-            if ((u.State == JobState.Failed || u.State == JobState.Cancelled) && rawError.Length > 0)
+            bool logContinue = u.State == JobState.Failed
+                || (u.State == JobState.Paused && rawError.Length > 0);
+            if ((logContinue || u.State == JobState.Cancelled) && rawError.Length > 0)
             {
-                // 2026-12-04：须说明「还能接着下」。
-                Log("[" + item.Name + "] " + (u.State == JobState.Failed ? "失败" : "取消") + ": " + rawError
+                // 2026-12-28：不显示「失败」恐慌标签；说明还能接着下。
+                Log("[" + item.Name + "] " + (logContinue ? "未完成" : "取消") + ": " + rawError
                     + (item.Error != rawError ? "（" + item.Error + "）" : "")
-                    + (u.State == JobState.Failed
-                        ? "（不是终局：右键「重试下载」会重新取链并从断点继续，已下载部分不会重下）"
+                    + (logContinue
+                        ? "（进度已保留：右键「重试下载」或「继续」会从断点接着下，已下载部分不会重下）"
                         : ""));
             }
             if (u.Progress != null)
             {
+                // 🚨2026-11-02：Total 首正即落 Pending；必须在写入 item.Total 之前判断。
+                bool totalBecameKnown = item.Total <= 0 && u.Progress.Total > 0;
                 // 🚨🚨2026-11-03 修「暂停后进度仍变」：
                 if (!keepPaused)
                 {
@@ -630,17 +654,13 @@ namespace GeZi
                     item.TrackPeak(u.Progress.DisplaySpeed);
                 }
 
-                // 🚨2026-11-02：Total 首正即落 Pending。
-                bool totalBecameKnown = item.Total <= 0 && u.Progress.Total > 0;
-                if (!keepPaused)
-                    item.Total = u.Progress.Total;
                 if (totalBecameKnown)
                     _pendingLightSig = -1;
                 // 阶段说明（如「正在合并分片」）；非下载态清空。
                 item.Phase = u.State == JobState.Downloading ? u.Progress.Phase : null;
             }
 
-            // Completed不带Progress；校验通过（失败InvalidDataException）。
+            // Completed不带Progress；校验结论只做内部记录，不判失败。
             if (u.State == JobState.Completed)
             {
                 item.Percent = 100.0;
@@ -648,19 +668,18 @@ namespace GeZi
             }
 
             // ---- 历史：终态一条 ----
+            bool historyContinue = u.State == JobState.Failed
+                || (u.State == JobState.Paused && !string.IsNullOrEmpty(u.Error));
             if (!item.HistoryRecorded
-                && (u.State == JobState.Completed || u.State == JobState.Failed
+                && (u.State == JobState.Completed || historyContinue
                     || u.State == JobState.Cancelled || u.State == JobState.Skipped))
             {
                 item.HistoryRecorded = true;
                 string status = u.State == JobState.Completed ? "完成"
-                    : u.State == JobState.Failed ? "失败"
+                    : historyContinue ? "未完成"
                     : u.State == JobState.Skipped ? "已跳过" : "已取消";
                 long sizeBytes = item.Total > 0 ? item.Total : item.Done;
                 HistoryStore.AddHistory(item.Name, Util.FormatSize(sizeBytes), item.Job.Dest, status);
-
-                // 仅「真正跑起来过」才记——刚点即取消/失败，
-                RecordAdvisorSample(item, u.State == JobState.Completed);
 
                 // · 失败 → **保留**，用户续传时直接复用（原来连失败也删，续传才被迫重新转存）。
                 if (u.State == JobState.Completed || u.State == JobState.Cancelled)
@@ -742,12 +761,19 @@ namespace GeZi
             _tasksPage.TaskPauseResumeItem.Visibility = anyLive ? Visibility.Visible : Visibility.Collapsed;
             _tasksPage.TaskCancelItem.Visibility = anyLive ? Visibility.Visible : Visibility.Collapsed;
 
-            // 🚨重试仅含失败时现（SyncPending）。
-            bool anyFailed = list.Any(x => x.State == JobState.Failed);
+            // 2026-12-28：可继续/可重试（含旧 Failed 状态）时显示重试。
+            bool anyFailed = list.Any(x => x.State == JobState.Failed
+                || (x.State == JobState.Paused && !string.IsNullOrEmpty(x.Error)));
             _tasksPage.TaskRetryItem.Visibility = anyFailed ? Visibility.Visible : Visibility.Collapsed;
 
             // 播放：选中有一能播即显示。
             _tasksPage.TaskPlayItem.Visibility = list.Any(x => x.CanPlay)
+                ? Visibility.Visible : Visibility.Collapsed;
+            // 待取链占位行没有落盘路径：定位/删除本地都不显示。
+            _tasksPage.TaskLocateItem.Visibility = list.Any(x => x.CanLocate)
+                ? Visibility.Visible : Visibility.Collapsed;
+            _tasksPage.TaskDeleteLocalItem.Visibility = list.Any(x => !x.IsPlaceholder
+                && x.Job != null && !string.IsNullOrEmpty(x.Job.Dest))
                 ? Visibility.Visible : Visibility.Collapsed;
 
             // 分隔条随可见性，免双横线/末尾横线。
@@ -764,7 +790,8 @@ namespace GeZi
             if (list.Count == 0) return;
             foreach (var t in list)
             {
-                if (t.State != JobState.Failed) continue;
+                if (t.State != JobState.Failed
+                    && !(t.State == JobState.Paused && !string.IsNullOrEmpty(t.Error))) continue;
                 ResumeTask(t);
             }
         }
@@ -779,13 +806,9 @@ namespace GeZi
             {
                 if (allPaused) ResumeTask(t);
                 else if (t.State != JobState.Completed && t.State != JobState.Failed
-                         && t.State != JobState.Cancelled && t.State != JobState.Skipped) PauseTask(t);
+                         && t.State != JobState.Cancelled && t.State != JobState.Skipped
+                         && t.State != JobState.WaitingLink) PauseTask(t);
             }
-        }
-
-        private void OnTaskPause(object sender, RoutedEventArgs e)
-        {
-            foreach (var t in TasksFromMenu(sender)) PauseTask(t);
         }
 
         /// <summary>任务行上那个**图标式播放/暂停切换按钮**（图标会随状态互换）。</summary>
@@ -809,7 +832,7 @@ namespace GeZi
         internal void OnTaskDeleteLocal(object sender, RoutedEventArgs e)
         {
             var list = TasksFromMenu(sender)
-                .Where(x => x?.Job != null && !string.IsNullOrEmpty(x.Job.Dest))
+                .Where(x => x != null && !x.IsPlaceholder && x.Job != null && !string.IsNullOrEmpty(x.Job.Dest))
                 .ToList();
             if (list.Count == 0) return;
 
@@ -1007,8 +1030,8 @@ namespace GeZi
             switch (_taskFilter)
             {
                 case "active":
-                    return t.State == JobState.Queued || t.State == JobState.Downloading
-                        || t.State == JobState.Paused;
+                    return t.State == JobState.Queued || t.State == JobState.WaitingLink
+                        || t.State == JobState.Downloading || t.State == JobState.Paused;
                 case "failed":
                     return t.State == JobState.Failed || t.State == JobState.Cancelled
                         || t.State == JobState.Skipped;
@@ -1054,8 +1077,8 @@ namespace GeZi
                     switch (_taskFilter)
                     {
                         case "active":
-                            hit = t.State == JobState.Queued || t.State == JobState.Downloading
-                               || t.State == JobState.Paused; break;
+                            hit = t.State == JobState.Queued || t.State == JobState.WaitingLink
+                               || t.State == JobState.Downloading || t.State == JobState.Paused; break;
                         case "failed":
                             hit = t.State == JobState.Failed || t.State == JobState.Cancelled
                                || t.State == JobState.Skipped; break;

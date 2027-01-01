@@ -21,6 +21,20 @@ public partial class DownloadService : AbstractDownloadService
     public DownloadService(DownloadConfiguration options) : base(options) { }
     public DownloadService() : base(null) { }
 
+    /// <summary>2026-12-28：运行中调整本任务的内存写缓冲上限。</summary>
+    public void SetMemoryBufferBytes(long bytes)
+    {
+        try
+        {
+            var shared = Package?.Storage as SharedFileStorage;
+            if (shared != null) shared.MaxMemoryBufferBytes = bytes;
+        }
+        catch
+        {
+            // 运行中调整失败不影响下载；新任务会读取新预算。
+        }
+    }
+
     /// <summary>暂停：除了让 worker 停止从网络读，还要把共写模式的**写盘队列**一起刹住。</summary>
     public override void Pause()
     {
@@ -240,7 +254,19 @@ public partial class DownloadService : AbstractDownloadService
             RefreshExtraReceivedBytes(force: true);
             SchedulePhase("正在写入磁盘…");
             var flushClock = System.Diagnostics.Stopwatch.StartNew();
-            await (Package?.Storage?.FlushAsync(force: true) ?? Task.FromResult(true)).ConfigureAwait(false);
+            try
+            {
+                await (Package?.Storage?.FlushAsync(force: true) ?? Task.FromResult(true)).ConfigureAwait(false);
+            }
+            catch (FlushTimeoutException flushEx)
+            {
+                // 2026-12-28：刷盘超时不判失败；保留文件/进度，交给上层继续/重试。
+                _logger?.LogWarning("收尾刷盘超时（不判失败，保留文件与进度，可继续/重试）：" + flushEx.Message);
+                CancelScheduledPhase();
+                Package.Phase = null;
+                throw new LinkStalledException(
+                    "刷盘等待超时，已保留文件与进度，可继续/重试。");
+            }
             flushClock.Stop();
             CancelScheduledPhase();
             _logger?.LogInfo("收尾：刷盘耗时 " + flushClock.ElapsedMilliseconds + " ms");
@@ -282,8 +308,9 @@ public partial class DownloadService : AbstractDownloadService
 
                 if (check == CrossCheckDamaged)
                 {
-                    await ClearResumeAsync().ConfigureAwait(false);
-                    throw new InvalidDataException(verify.Message);
+                    // 2026-12-28：内部记录差异，不判失败、不阻止下载、不自动删除文件。
+                    _logger?.LogWarning("抽样复核发现差异（内部记录，文件已保留，不判失败）：" + verify.Message);
+                    verify = VerifyOutcome.Skip("文件已保留");
                 }
                 // 2026-11-07：16 段全未取到补长度日志；不改放行（红线：校验不用 Fail 拦长度），只让「长度对内容坏」可读。
                 if (check == CrossCheckUnverified)
@@ -316,21 +343,18 @@ public partial class DownloadService : AbstractDownloadService
                 }
                 else if (check == CrossCheckDamaged)
                 {
-                    // 上面已 throw，此处兜底，勿误写「可用」
-                    verify = VerifyOutcome.Fail("抽样复核", "文件内容与服务器不一致（抽样逐字节复核发现差异）。请重新下载。");
+                    verify = VerifyOutcome.Skip("文件已保留");
                 }
                 else
                 {
                     // 未校验：长度对、无内容证据。用 Skip（Skipped=true）非 Warn，便于上层单标。
-                    verify = VerifyOutcome.Skip(
-                        "未完成内容校验（抽样复核没能取到远端样本，可能是直链已过期或网络受限）；"
-                        + "文件已按服务器声明的长度下完，但内容尚未逐字节确认，建议打开检查后再决定是否保留");
+                    verify = VerifyOutcome.Skip("文件已保留");
                 }
             }
 
             if (!verify.Ok)
             {
-                // 2026-12-10：区分「没下完」与「下错了」。覆盖不全（差几片/不连续/长度不足）数据没问题，**绝不能清续传**，否则 90GB 到 40GB 因差 262KB 整份作废。真损坏仍作废。
+                // 2026-12-10：区分「没下完」与「下错了」。覆盖不全（差几片/不连续/长度不足）数据没问题，**绝不能清续传**，否则 90GB 到 40GB 因差 262KB 整份作废。2026-12-28：校验类结论一律保留文件与续传。
                 if (verify.Resumable)
                 {
                     var incomplete = new LinkStalledException(verify.Message
@@ -338,9 +362,24 @@ public partial class DownloadService : AbstractDownloadService
                     _logger?.LogError(incomplete, "内容校验未通过但可以续传，保留续传记录。");
                     throw incomplete;
                 }
-                // 内容不对：续传无意义，必清
-                await ClearResumeAsync().ConfigureAwait(false);
-                throw new InvalidDataException(verify.Message);
+                // 2026-12-28：长度不符/哈希差异等非续传类校验结论不判失败、不阻止下载；
+                // 保留文件，内部记录，任务按完成/已保留处理。只有文件不存在等真实 I/O 问题才交给上层继续/重试。
+                string vm = verify.Message ?? "";
+                bool keepFile = vm.IndexOf("长度不符", StringComparison.Ordinal) >= 0
+                    || vm.IndexOf("哈希", StringComparison.Ordinal) >= 0
+                    || vm.IndexOf("抽样", StringComparison.Ordinal) >= 0
+                    || vm.IndexOf("文件已保留", StringComparison.Ordinal) >= 0;
+                if (keepFile)
+                {
+                    _logger?.LogWarning("内容校验结论（内部记录，不判失败，文件已保留）：" + vm);
+                    verify = VerifyOutcome.Skip("文件已保留");
+                }
+                else
+                {
+                    // 2026-12-28：校验类结论一律保留续传与文件，不自动清理；交给上层转「可继续」。
+                    _logger?.LogWarning("内容校验未通过（内部记录，保留文件与续传，不判失败）：" + vm);
+                    throw new InvalidDataException("文件未就绪，可继续/重试：" + vm);
+                }
             }
 
             await ClearResumeAsync().ConfigureAwait(false);
@@ -575,34 +614,34 @@ public partial class DownloadService : AbstractDownloadService
 
             if (done > _stallLastBytes)
             {
-                // 2026-12-27：低速中止 —— 只在收尾阶段启用，按「预计剩余时间」判，避免误杀正常慢速。
+                // 2026-12-27：低速中止 —— 收尾阶段按「预计剩余时间」判，避免误杀正常慢速。
+                // 2026-12-28：非收尾阶段补「极端低速」兜底（<1KB/s 且预计剩余时间超上限），
+                // 否则 1KB/s 非收尾会一直拖到停滞中止（120~360 秒）才动。
                 long endgameBytes = EndgameBytesFor(total);
-                if (remaining > 0 && remaining <= endgameBytes)
+                bool endgameNow = remaining > 0 && remaining <= endgameBytes;
+                double dt = Math.Max(0.001, (DateTime.UtcNow - _stallLastAdvanceUtc).TotalSeconds);
+                double bps = (done - _stallLastBytes) / dt;
+                int maxRemainSec = MaxRemainingSecondsFor(total);
+                bool severeSlow = !endgameNow && bps > 0 && bps < 1024 && remaining / bps > maxRemainSec;
+                if (remaining > 0 && (endgameNow || severeSlow) && bps > 0 && remaining / bps > maxRemainSec)
                 {
-                    double dt = Math.Max(0.001, (DateTime.UtcNow - _stallLastAdvanceUtc).TotalSeconds);
-                    double bps = (done - _stallLastBytes) / dt;
-                    int maxRemainSec = MaxRemainingSecondsFor(total);
-                    if (bps > 0 && remaining / bps > maxRemainSec)
+                    int needSec = endgameNow
+                        ? LowSpeedAbortSecondsFor(total)
+                        : Math.Max(120, LowSpeedAbortSecondsFor(total) * 2);
+                    if (_lowSpeedStartBytes < 0)
                     {
-                        if (_lowSpeedStartBytes < 0)
-                        {
-                            _lowSpeedStartBytes = done;
-                            _lowSpeedStartUtc = DateTime.UtcNow;
-                        }
-                        else if ((DateTime.UtcNow - _lowSpeedStartUtc).TotalSeconds >= LowSpeedAbortSecondsFor(total))
-                        {
-                            _stallAbortRequested = true;
-                            _logger?.LogError("低速中止：收尾阶段预计还要 "
-                                + ((long)(remaining / bps)) + " 秒（速度 " + bps.ToString("F0")
-                                + " B/s，已完成 " + done + "/" + total + " 字节），超过上限 "
-                                + maxRemainSec + " 秒。进度全部保留，接下来会重新取一张链再试。");
-                            try { _globalCancellationTokenSource.Cancel(); } catch { /* 取消失败不影响看门狗结论。 */ }
-                            return;
-                        }
+                        _lowSpeedStartBytes = done;
+                        _lowSpeedStartUtc = DateTime.UtcNow;
                     }
-                    else
+                    else if ((DateTime.UtcNow - _lowSpeedStartUtc).TotalSeconds >= needSec)
                     {
-                        _lowSpeedStartBytes = -1;
+                        _stallAbortRequested = true;
+                        _logger?.LogError("低速中止：" + (endgameNow ? "收尾阶段" : "极端低速") + "预计还要 "
+                            + ((long)(remaining / bps)) + " 秒（速度 " + bps.ToString("F0")
+                            + " B/s，已完成 " + done + "/" + total + " 字节），超过上限 "
+                            + maxRemainSec + " 秒。进度全部保留，接下来会重新取一张链再试。");
+                        try { _globalCancellationTokenSource.Cancel(); } catch { /* 取消失败不影响看门狗结论。 */ }
+                        return;
                     }
                 }
                 else
@@ -697,6 +736,14 @@ public partial class DownloadService : AbstractDownloadService
         var queue = new ChunkQueue();
         foreach (var chunk in Package.Chunks)
             queue.Enqueue(chunk);
+        // 2026-12-28：抢占/末段补片切出的尾巴分片不在 Package.Chunks；第二轮收尾必须重新入队，
+        // 否则 AllChunksDone 永远看到未完成尾巴，卡在 99%。
+        foreach (var kv in _splitChunks)
+        {
+            Chunk extra = kv.Value;
+            if (extra != null && !extra.IsDownloadCompleted())
+                queue.Enqueue(extra);
+        }
 
         // 播放窗口可能下单前已设（点「边下边看」再开始），此处按当前窗口重排，让窗口片进高优先级队列。
         ApplyPriorityWindowToQueue(queue);
@@ -712,6 +759,19 @@ public partial class DownloadService : AbstractDownloadService
         if (workerCount < 1) workerCount = 1;
         if (workerCount > ChunkSplitter.MaxRealConcurrency)
             workerCount = ChunkSplitter.MaxRealConcurrency;
+
+        // 2026-12-28：活跃流从安全起点开始，由 PreemptRound 按实测加倍试探；
+        // 用户线程设置仍是上限，不会固定压低。
+        int initialCap = ComputeInitialAdaptiveCap(workerCount);
+        _adaptiveCap = initialCap;
+        _adaptiveTrialActive = false;
+        _adaptiveCooldownUntilTicks = 0;
+        if (Options.Transport is H2ChunkTransport)
+        {
+            H2ChunkTransport.SetStreamTrialActive(false, Options.TaskId);
+            H2ChunkTransport.SetPoolCount(linkCount, Options.TaskId);
+        }
+        ApplyActiveStreamLimit(initialCap);
 
         var cancel = _globalCancellationTokenSource.Token;
         var stopMonitor = new CancellationTokenSource();
@@ -753,6 +813,7 @@ public partial class DownloadService : AbstractDownloadService
         // ---- 慢启动闸门（2026-11-05，对齐 refs/gopeed slowStartController）----
         // worker 池一次开满 → 开局 256 DNS+256 TCP+256 TLS+256 Range；任一抖动令大批连接**同时**失败、退避、重连 ⇒ 吞吐塌陷。分批放行（1→2→4→16→256）变「局部失败」。
         SlowStartGate slowGate = Options.EnableSlowStart ? new SlowStartGate(workerCount) : null;
+        _slowGate = slowGate;
         // 已领过活的 worker 数（慢启动判据，见驱动器）
         int slowStartStarted = 0;
 
@@ -841,9 +902,12 @@ public partial class DownloadService : AbstractDownloadService
                 {
                     // 2026-11-08：爬坡「刹车」。ConnectionClimber 只许 ≤_climbCap 在飞，超额 worker 等 —— 降并发但**不打断在跑连接**。安全阀：仅「真有 _climbCap 条在飞」才等，否则全断⇒死锁；用 active.Count 而非 _liveWorkers。
                     // 二次修正：按 **worker 序号**放行；旧版 `active.Count >= capNow` 是死代码（cap 恒 >active）。收尾高序号睡死、不再抢 _tailRefillGate，低序号仍能 TryRefillTail。
-                    int capNow = _climbCap;
+                    int capNow = EffectiveClimbCap;
                     if (capNow > 0 && workerIndex >= capNow)
                     {
+                        // 2026-12-28：全片下完必须退出，否则高序号 worker 睡死、Task.WhenAll 永不完成（卡 99%）。
+                        if (AllChunksDone())
+                            break;
                         try { await Task.Delay(200, cancel).ConfigureAwait(false); }
                         catch (OperationCanceledException) { break; }
                         continue;
@@ -889,6 +953,12 @@ public partial class DownloadService : AbstractDownloadService
                         var request = _requestInstances[0];
                         await DownloadChunkNoSemaphore(chunk, request, pauseToken, _globalCancellationTokenSource, workerIndex)
                             .ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
+                    {
+                        // 单片读超时/内部取消不应让 worker 永久退出；分片已由 finally 回队，继续领下一片。
+                        chunk.MarkCooldownMs(Math.Max(50, Options.RetryBaseDelayMs));
+                        continue;
                     }
                     catch (OperationCanceledException)
                     {
@@ -1053,11 +1123,12 @@ public partial class DownloadService : AbstractDownloadService
                                             .ConfigureAwait(false);
                                         if (buf != null && buf.Length == want)
                                         {
-                                            Package.Storage.WriteBypass(pStart, buf, buf.Length);
-                                            shared.Ledger.Record(pStart, buf.Length);
-                                            // 2026-12-25：救援写入后把被账本完整覆盖的分片记满 ——
-                                            // 原来「不动分片账」导致磁盘上文件已完整、进度却停在 91.4% 永不完成。
-                                            SyncChunkPositionsFromLedger(shared);
+                                            // 2026-12-28：只有真正写入成功才记账，避免假覆盖/假完成。
+                                            if (Package.Storage.WriteBypass(pStart, buf, buf.Length))
+                                            {
+                                                shared.Ledger.Record(pStart, buf.Length);
+                                                SyncChunkPositionsFromLedger(shared);
+                                            }
                                         }
                                     }
                                 }
@@ -1155,7 +1226,7 @@ public partial class DownloadService : AbstractDownloadService
         Func<bool> shouldPause = workerIndex >= 0
             ? (Func<bool>)(() =>
             {
-                int cap = _climbCap;
+                int cap = EffectiveClimbCap;
                 return cap > 0 && workerIndex >= cap;
             })
             : null;

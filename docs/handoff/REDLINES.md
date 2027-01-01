@@ -1,4 +1,4 @@
-# 红线 —— 违反就会出事故或返工
+﻿# 红线 —— 违反就会出事故或返工
 
 > 只收「按字面执行否则会坏事」的条目，不收风格建议。
 > 每条给出位置、为什么、以及哪天定的。新加条目请补日期；条目被推翻请标 ~~删除线~~ 并写明被哪条取代，**不要静默删掉**。
@@ -65,7 +65,7 @@ bash（MSYS）下恒定 `MSB3883: 意外的异常` + `拒绝访问`，根因是 
 
 **13. 进度、长度、完成与否都不能用内存计数冒充磁盘事实。** 完成判据是实际字节 + 校验；长度相等不代表内容正确（顺序写下网络收满 ≠ 已落盘）。
 
-**14. 失败永不判死**（用户红线）：任何失败都要有后续路径（重试 / 续传 / 重开软件）。`ChunkStalledException` 之类不得升级成 Fatal。
+**14. 永不判任务失败**（用户红线，2026-12-28 强化）：任何失败/校验差异/区间异常/刷盘超时都只转「可继续/可重试」的中性状态，保留文件与续传；不得进入失败态、不得自动删除、不得弹「未校验/异常完成/损坏」等恐慌标签。`ChunkStalledException` 之类不得升级成 Fatal。
 
 **15. 五层解耦：`GeZi.DownloadEngine` 与 `GeZi.Providers` 零引用。** 代理开关之类需要引擎内自带静态配置、由上层写入，不许反向 using。
 
@@ -137,8 +137,8 @@ ETag 探测不到、文件总长当时还没测出来，都是**常态**（CDN �
 指纹比较一律走 `SourceKeyRule.Same`，不许再手写 `string.Equals` 整串比 —— `?|3|fid` 与 `8666546176|3|fid` 是同一个文件。
 位置：`GeZi.DownloadEngine/Resume/SourceKeyRule.cs`、`DownloadService.LoadResumeAsync`。
 
-**34. 失败原因必须落盘，不许只留在日志里。**
-用户不会翻日志。任务失败时 `SyncPending` 必须把 `t.Error`（已翻成人话）写进 `PendingTask.ResumeHint`，
+**34. 未完成原因必须落盘，不许只留在日志里。**
+用户不会翻日志。任务未完成/可继续时 `SyncPending` 必须把 `t.Error`（已翻成人话）写进 `PendingTask.ResumeHint`，
 「未完成」窗口的行副文本与悬停提示都要显示它 + 下一步动作。
 原来只有「失败」两个字，用户重开软件完全不知道上次为什么断 —— `ResumeHint` 字段注释早就写明了这件事，却一直没人写它。
 写字段时记得**问一句：这个字段真的有人写、有人读吗**？设计齐全但没接上的字段比没有更糟（看着像已实现）。
@@ -225,7 +225,7 @@ worker 在 `finally` 里看到冷却就延迟放回队列，连接立刻让给�
 位置：`DownloadService.HotSwitchLink`、`FusionDownloader` 的降速自愈分支。
 
 **45. 每家网盘的下拉档位必须用自己那份候选数组。**
-迅雷多了 6 / 8 两档（`XunleiThreadPresets`），其余三家仍用 `ThreadPresets`。
+迅雷多了 6 / 8 两档（`XunleiThreadPresets`），其余网盘仍用 `ThreadPresets`。
 弹窗里「初值定位 / 恢复默认 / 选中写盘」三处都要按 `PanKind` 取对应数组 ——
 漏一处就会出现「下拉显示 8、实际写进去 16」这种静默错位（索引对不上，用户看不出）。
 默认值：迅雷默认 8（2026-12-23：16 路实测部分分片 503；旧配置 `ThreadsXunlei=16` 首次加载迁移为 8，用户仍可在设置里手动选 16），新档位只是放开可选范围。
@@ -237,12 +237,10 @@ worker 在 `finally` 里看到冷却就延迟放回队列，连接立刻让给�
 而原始行本来就打了。一律走诊断级：只进 GeZi.log，简单和详细两个视图都不显示。
 位置：`MainWindow.Download.cs` 的 `EnqueueLog`（按「（同类」前缀判 `summaryLine`）。
 
-**47. 降速自愈按网盘分流：换链只对「多节点」的迅雷有意义。**
-夸克一次取三条直链，日志里明写「分布在 1 个主机」—— 换链只换签名，服务端按主机限速；
-UC 单 IP 总带宽 7~8 MB/s、阿里单 IP 2.5 MB/s 硬限，换链换不掉 IP。
-这三家掉速时**不做换链**（会在界面上空转、还打断连接），只记一条 `[诊断] 降速观察` 进 GeZi.log。
-阈值也必须按家分开：迅雷 16 路峰值实测 0.6~1.5 MB/s，用夸克的 5 MB/s 当线永远触发不了。
-统一入口 `GeZi.Core.Support.PanHealPolicy`（`ActionFor` / `FloorBpsFor` / `ReasonFor`）。
+**47. 降速自愈不再按网盘写死掉速线（2026-12-28 改）。**
+`PanHealPolicy.FloorBpsFor` 全部返回 0；不再按网盘固定 5 MB/s / 2.5 MB/s 等阈值。
+`FusionDownloader` 用任务自身峰值/相对下降判定；同主机换链跳过并冷却 60 秒；
+稳定恢复 60 秒重置自愈次数；`ActionFor` 八家统一 `HotSwitchLink`（用户开关仍可关）。
 位置：`src/GeZi.Core/Support/PanHealPolicy.cs`、`FusionDownloader` 的降速自愈分支。
 
 **48. 热切换之后必须让活跃分片重连，而且不许清零峰值。**
@@ -250,29 +248,27 @@ UC 单 IP 总带宽 7~8 MB/s、阿里单 IP 2.5 MB/s 硬限，换链换不掉 IP
 其一，`HotSwitchLink` 只改「下一次请求用哪个地址」，512 路在飞连接全挂旧链，
 分片 1.45 MB、单连接 8.6 KB/s → 一片 170 秒，三分钟后新链才被用上 —— 必须调
 `DownloadService.RequestReconnectUnfinished()` 让它们断流重连。
-其二，触发自愈的前提是 `worthHealing = peakSmoothBps >= 掉速线`，
-热切换后若把 `peakSmoothBps` 清零，新速度永远够不到线 → **再也不自愈**，卡在低速。
+其二，触发自愈的前提已改为任务自身峰值/相对下降（不再依赖按网盘掉速线）；
+热切换后若把 `peakSmoothBps` 清零，新速度永远够不到本轮峰值 → **再也不自愈**，卡在低速。
 热切换不重建实例、速度是连续下降的，旧峰值仍然可比，所以只重置 `roundStartTicks` /
 `lowStreak` / `lastEvalTicks`，不碰峰值。
 位置：`FusionDownloader` 热切换成功分支、`DownloadService.RequestReconnectUnfinished`。
 
-**49. 换链之后必须重建连接，否则等于没换；512 路要分批。**
+**49. 换链之后必须重建连接，否则等于没换；高并发（最高 2048 路/任务）一次性断流重连。**
 热切换只改「下一次请求用哪个地址」，在飞的连接全挂旧地址 —— 实测分片 1.45 MB、
-每路 9.2 KB/s 时，要 170 秒才有第一批新请求用上新链。而原来的「重建 service」
-把 512 条连接全换新，速度确实回到 20 兆以上（用户实测对照）。
-规则：换链成功 → 分片多的网盘分批重建（8 批 × 8 秒，全程至少七成在传）、
-分片少的（迅雷 16 路）一次断完。**链池与取链频率的逻辑不许动**（用户明确要求）——
+每路 9.2 KB/s 时，要 170 秒才有第一批新请求用上新链。
+规则：换链成功 → `DownloadService.RequestReconnectUnfinished()` 让所有未完成分片断流重连
+（不再分批；分批窗口比换链判定周期还长）。**链池与取链频率的逻辑不许动**（用户明确要求）——
 池轮换是有用的，缺的只是「换完之后连接跟上」。
-位置：`PanHealPolicy.ShouldBatchReconnect`、`DownloadService.RequestReconnectBatch`、
-`FusionDownloader` 热切换成功分支。
+位置：`DownloadService.RequestReconnectUnfinished`、`FusionDownloader` 热切换成功分支。
 
 **50. 换链断连的事交给引擎，归零的事交给界面，两件不许混进一个策略里。**
-引擎该做什么：换链之后**一次性**把所有未完成分片断流重连（512 条连接同时用新直链重建，
+引擎该做什么：换链之后**一次性**把所有未完成分片断流重连（最多 2048 条连接同时用新直链重建，
 速度一次到位）——分批重建的窗口（8 批 × 8 秒 = 64 秒）比换链判定周期（16 秒）还长，
 会变成「永远在重建」，实测速度只在 3.7~5.2 晃。
 界面该做什么：`TaskItem.DisplaySpeed` 在下载中状态走「保持 + 衰减」（掉到幽灵值 1/3 以下
 按每秒 ×0.7 落），`ActiveConnections` 掉到 0 时保留车道亮灯数最多 8 秒（比诊断 5 秒周期长）。
-暂停/完成/失败一律立刻清零，不做任何保留。
+暂停/完成/未完成一律立刻清零，不做任何保留。
 判据门槛用**全局峰值** `globalPeakBps`（跨轮不清零）—— 用本轮峰值会在换链后自锁，
 用全局峰值才能既判得出「该不该换」、又让 `healFutileStreak` 节流正常工作。
 位置：`FusionDownloader` 热切换分支、`TaskItem.DisplaySpeed` / `ActiveConnections`。
@@ -333,7 +329,7 @@ Lucide `maximize` / `minimize` 四角样式（`IconFullScreen` / `IconExitFullSc
 **37. 软件永不主动删除续传文件与分片（2026-12-10 用户硬性条件）。**
 
 只有两种情况允许清：① 任务完成；② 用户在界面上手动「删除并移除」这个任务。
-校验失败、资源变更、区间不符、样例指纹不一致、位图与数据文件对不上 —— **一律保留**；
+校验差异、资源变更、区间不符、样例指纹不一致、位图与数据文件对不上、刷盘超时 —— **一律保留**；校验类结论只内部记录，不判失败、不弹恐慌标签；
 判据对不上时用「改名归档」（.geziresume.stale-时间戳），不物理删除。
 背景：90 GB 夸克任务下到 40.87 GB，只因一片差 262 KB 判「内容校验失败」，
 ClearResumeAsync() 把整份续传记录删掉，用户点重试只能从 0 开始。
@@ -375,3 +371,82 @@ Icons.xaml 是全项目唯一图标源（24×24 viewBox、1.7 描边规格），
 用户原话：「不确定的任务可以搜索网络确认大厂如何做不要自己一个人闭门造车不要自己一个人闭门造车你要明白吗.这句话写进记忆」。
 遇到不确定的实现（内存写缓存、托盘图标、校验逻辑、并发策略等），先用 `web_search` / `web_fetch` 查大厂公开做法与参数，
 再动手；不要凭感觉自己编。
+
+---
+
+**58. 多任务独立并发（2026-12-28 用户拍板）。**
+每个任务按自己的网盘设置独立拿并发，最高 2048/任务；不再共享 2048 总预算、不按任务数/文件大小摊薄、不再有全局租约/全局池。内存写缓冲按实际活跃任务切分，去掉 SSD 32MB/HDD 64MB 硬上限，256/512 档生效；运行中改设置同步生效。全局限速由宿主统一注入，任务不再各自 SetRate 覆盖。
+位置：`ThreadAllocator`、`PanConnBudget`、`DownloadScheduler`、`DownloadSizing`、`DownloadService.Chunking`、`H2ChunkTransport`、`SpeedReconnectGovernor`。
+
+**59. 自适应 TCP 连接数 + 自适应活跃流（2026-12-28 拍板，2026-12-29 改为全实测自适应）。**
+每任务独立：H2 初始流用用户上限、h1/单连接从 1 起步；流/连接/每连接流上限按实测吞吐基线+标准差、样本数、指数退避做加倍/二分/乘性调整，不再按网盘写死 KB/s、固定 6 秒/60 秒/5%/25%/30 秒/128/64 起始；H2 连接目标由实测吞吐与每连接容量推导，多直链按 pool 分摊 TCP；限速时流、TCP、每连接上限同步降，限速期冻结所有加码，解除后恢复限速前状态并清恢复阻塞冷却；降 TCP 先清 0 在途连接，仍有在途的标记收缩中停止分派新流、归零释放，ReviveAll 不复活收缩中连接；Grow 严格受 DesiredConnections 约束，AcquireAsync 不再满载扩 TCP、不绕过每连接 limit；用户档位仍是上限（最高 2048）；流试探与连接试探互斥；H2ChunkTransport.TaskState 必须锁保护；任务结束 ForgetTask 释放按任务连接池/状态。ByteArrayPool 必须保留精确长度语义，单长度 32 块、总上限 32MB；自动内存写缓冲单任务封顶 64MB（显式 256/512 仍生效）。
+位置：AdaptiveTuning、AdaptiveThrottleDetector、H2ChunkTransport、DownloadService.Chunking、DownloadService、DownloadConfiguration.ActiveStreamLimit、ByteArrayPool、DownloadSizing。
+
+**60. 取链批次上限 = 同时下载任务数（2026-12-28 用户拍板）。**
+8 家网盘统一：每次取链/转存的文件数上限 = 当前调度器实际并发数（DownloadScheduler.MaxConcurrent，1/2/3，机械盘可能 1）；已取链未完成（Queued + Downloading + Paused + Cancelling，暂停仍占调度槽）始终 <= 并发数，空几个槽只补几个，禁止再按首块 8/之后 30 预取，禁止 downloading==0 放行和 10 秒逃生阀提前取下一批。普通分享批量下载、续传、直链弹窗都走同一水位；动态批次数用 ChainRun.Seal() 收尾；RunJobsCoreAsync 任何提前返回（如磁盘不足取消）都必须 NotifyChunkDone，否则链不收尾。改水位/取链逻辑必须同时检查这三条路径，不能只改 QueueInChunksAsync。
+位置：MainWindow.Download（WatermarkNeed/WatermarkSatisfied/WaitForWatermarkAsync）、MainWindow.Download.Fetch（QueueInChunksAsync/StartDownloadFromItems）、MainWindow.Pending.Resume（ResumePendingBatchAsync/CommitResumedJobs）、MainWindow.Tasks（ChainRun.Seal）、DownloadScheduler.MaxConcurrent。
+
+**61. 检查更新夸克下载必须走正常夸克转存逻辑（2026-12-28 用户拍板）。**
+检查更新里的「夸克下载」不得再直接只走 GetShareDownloadAsync 免转存：已登录先转存到 GeZi 中转文件夹，用转存后的 fid 取直链，下载结束/取消/失败后清理转存副本（遵守自动清理设置与恢复日志）；容量不足、转存失败或转存后取链失败才自动降级免转存。保留更新包独立下载（SkipPersist、独立 DownloadScheduler(1)、更新弹窗/灵动岛进度），不要塞进任务列表。只改下载过程，不加任何新日志/提示/界面文案，也不额外改任务参数。改更新下载必须同时检查转存、容量降级、换链复用转存副本、终态清理四条。
+位置：MainWindow.UpdateDownload（RunUpdateDownloadAsync、EnsureUpdateTransitFolderAsync、GetUpdateSavedLinkAsync、CleanupUpdateTransferAsync）。
+
+**62. H2 响应头必须读内容头；进度帧不得把已知总大小清零（2026-12-29 用户要求彻底修）。**
+H2ChunkTransport 的 HeaderOrNull 必须同时查 resp.Headers 与 resp.Content.Headers：Content-Range、Last-Modified 属于内容头，只查 resp.Headers 会让所有 206 分片读不到区间起点，被 IfRangeValidator 判 StartMismatch，整任务 0 字节。Request 的响应头字典必须大小写不敏感，Content-Range 单位忽略大小写，大小解析用 TryGetHeader 兜底（不同网盘/CDN 可能回小写头）。OnJobUpdate 只在 u.Progress.Total > 0 时更新 item.Total，totalBecameKnown 必须在写入前判断；禁止用初始化阶段 Total=0 的帧覆盖已知总大小。改 H2/进度/大小解析必须同时核对 h1、HttpClient、OpenSSL 三条通道与八家网盘。
+位置：H2ChunkTransport.HeaderOrNull、Request（_responseHeaders/GetTotalSizeFromContentRange/GetTotalSizeFromContentLength/IsSupportDownloadInRange）、MainWindow.Tasks.OnJobUpdate。
+
+**63. 限速时流与 TCP 同步降、恢复可升回、去掉固定阈值（2026-12-29 用户拍板）。**
+限速不能只降流不降 TCP；降 TCP 必须先降 0 路在途流的空闲 TCP，仍有在途的标记收缩中停止分派新流、归零释放；条件恢复后流、TCP、每连接上限都要升回并继续试探。整体限速判定用本任务实测吞吐基线/方差，不按网盘写死 KB/s、固定 30 秒/60 秒/5 分钟/25% 降幅/6 秒试探/60 秒冷却；H2 由传输层按每连接实测容量控制流/连接，h1 从 1 路起步按实测加倍/二分/指数退避。多任务保持每任务独立并发，不共享总流预算；全局 TCP/主机拥塞协调尚未实现。
+位置：AdaptiveTuning、AdaptiveThrottleDetector、H2ChunkTransport、DownloadService.Chunking、FusionDownloader、DownloadPolicy、DownloadConfiguration、HttpChunkTransport、HttpClientChunkTransport。
+
+**64. 限速判定先建基线、连续两轮才升降；每连接流上限要学习安全上限（2026-12-29 实测后补，2026-12-29 分片错误修复更新）。**
+启动期基线未建立时不得判整体限速；中位数为 0 时不得把 0 B/s 全算慢；连续 2 轮系统性偏慢才进入限速，连续 2 轮回到基线均值才退出；限速至少观察 3 轮再恢复或继续降，失败计数跨轮保留并指数退避。H2 每连接流上限必须受学习到的 PerConnCeiling 约束，压力信号（429/408/5xx、连续请求错误、连接退役）限频减半并退避；连接级错误（HttpRequestException）立即软退役，累计失败达到阈值也立即软退役（不再等繁忙连接在途归零），响应体读失败计入失败；取消不记错误；TCP 容量试探按流目标/每连接上限推导，允许“容量保留”，不得用瞬时峰值当基线。
+位置：AdaptiveThrottleDetector、AdaptiveTuning.IsSystemicSlow、DownloadService.Chunking.PreemptRound/EnterThrottleMode/ExitThrottleMode、H2ChunkTransport.ApplyPressureLocked/NoteSuccess/MaybeProbeUp/TuneConnections/MarkBad/Release/OpenAsync。
+
+**65. 禁止高并发轮询/重试风暴（2026-12-29 用户要求）。**
+H2 `AcquireAsync` 的周期控制（TuneConnections/MaybeProbeUp/MaybeReviveAll/AimdTick/MaybeReportPool）每 200ms 最多跑一次，不得每个 worker 每次取槽都跑；满载等待必须指数退避（50→100→200→400→500ms），不得 2048 worker 每 50ms 轮询；`StreamsPerConnectionNow` 无锁读，`NoteSuccess` 成功计数快路径，`StepDown`/`NotePressure` 先无锁检查退避；重试退避必须按分片号加确定性抖动，避免同批失败分片同一毫秒重试。
+位置：H2ChunkTransport.AcquireAsync/StreamsPerConnectionNow/NoteSuccess/StepDown/NotePressure、ChunkDownloader.ContinueWithDelay。
+
+**66. 每连接流上限必须有协议安全硬上限；容量不足直接按需扩 TCP（2026-12-29 三档位补）。**
+H2 每连接流上限受 `MaxStreamsPerConnection=96` 硬约束（协议安全边界，不是速度阈值），`LimitPerConn` 从 96 起步；`NoteSuccess`/`MaybeProbeUp`/`StreamsPerConnectionNow`/`EndThrottle`/`SetTargetStreams` 都必须夹到 96；压力学习可降到 48/24…，恢复按退避试探回 96。`TuneConnections` 容量不足（`TargetStreams > cur * perConn`）时直接按 `TcpTargetForStreams` 扩容，每次最多翻倍，不再等 3 秒试探；按 96 推导 512→6 TCP、1024→11、2048→22。禁止让 2048 档单连接塞 1024/2048 路。
+位置：H2ChunkTransport.TaskState.LimitPerConn、StreamsPerConnectionNow、NoteSuccess、MaybeProbeUp、EndThrottle、SetTargetStreams、TuneConnections。
+
+**67. 禁止把 96/64 或固定 TCP 数写死；TCP 数按每连接带宽自适应试探（2026-12-29 用户纠正，2026-12-29 分片错误修复更新）。**
+运行时每连接流上限由 `AdaptiveTuning.InitialPerConnLimit(streams, maxConnections)` 按目标流数与初始 TCP 数反推；初始 TCP 数由 `InitialTcpCount(maxConnections, streams)` 推导：基础值 `sqrt(maxConnections)*2`，再按 `ceil(streams / maxConnections)` 补足（目标每连接流数不超过 MaxConnections），并夹到 `streams` 与 `maxConnections`；`SetTargetStreams` 首次初始化同时把 `DesiredConnections` 设为初始 TCP 数，流目标上升时按 `TcpTargetForStreams` 同步补足 TCP 目标；96 常量只留旧自检兼容，不得再作为运行时硬上限。未学习到 `PerConnCeiling` 时 `NoteSuccess` 不倍增每连接流数，容量不足由 `TuneConnections` 扩 TCP 承担；`MaybeProbeUp` 只按学习上限逐步试探；`AimdTick` 受学习上限约束。TCP 数必须与流容量解耦：容量不足直接按 `TcpTargetForStreams` 扩容，不受压力冷却阻塞；容量够但当前在峰值、还有流可发时，按 `cur + max(1, cur/2)` 做有界带宽试探，3 秒窗口，只有总吞吐 > 试探前 + 标准差才保留；失败回退并指数退避，连续 2 次失败记住 `TcpScaleCeiling` 不再加；试探期间冻结每连接流上限；限速期/其他试探/全局限速已达时不试探。禁止写死 6/11/22 TCP，禁止高频试探。
+位置：AdaptiveTuning.InitialTcpCount/InitialPerConnLimit、H2ChunkTransport.SetTargetStreams、TuneConnections、TrialForBandwidth、TcpScaleCeiling、NoteSuccess、MaybeProbeUp、AimdTick。
+
+**68. 分片错误 `An error occurred while sending the request` / `The read operation failed` 必须让故障连接停止接新流（2026-12-29 用户反馈后补）。**
+H2 连接级 `HttpRequestException` 立即软退役；累计失败达到阈值即软退役，不再等 `InFlight<=1`；`H2BodyStream.Read/ReadAsync` 非取消/非 `ObjectDisposedException` 异常调用 `NoteReadFailure` 计入失败并触发压力/退役；连接退役只停止新分派，在途继续跑完，Dispose 仍由 `ReviveOne/ReviveAll` 在在途归零后执行；不得因单次错误重建所有连接或高频重试。
+位置：H2ChunkTransport.MarkBad/OpenAsync/NoteReadFailure/H2BodyStream.Read/ReadAsync、ChunkDownloader.ContinueWithDelay。
+
+**69. 下载数据面只保留 H2 优先 + 按 host 协议识别；旧 h1/OpenSSL/HttpClient 传输类与 H2 开关已删除（2026-12-29 用户拍板，2026-12-29 补 H1 最小路线）。**
+软件不会关闭 H2，八家网盘统一走 `H2ChunkTransport`。已删除 `HttpChunkTransport`、`HttpClientChunkTransport`、`OpenSslChunkTransport`、`BlockingIoPool`、`H2Switch`、`DownloadJob.UseH2/UseOpenSsl`、`Settings.UseH2`、`DownloadUseOpenSslFor/OwnDownloadUseOpenSsl`；`DownloadConfiguration`/`ChunkDownloader` 默认 H2；`FusionDownloader` 固定 H2；`H2Bench` 只保留 H2 阶段；`OpenSslTls` 保留给 API/登录（UC 等），只删除分片流式 `OpenChunk/OpenChunkStream/DownloadTo/StreamResult/ParseStatusAndRange`。`PanClientProfile.UseOpenSsl` 仍用于 API 客户端，不得误删。以后不得重新引入旧 h1/OpenSSL/HttpClient 传输类或 H2 开关；H1-only host 的最小 H1 路线只在 `H2ChunkTransport` 内部按 host 分支实现，不复制第二套下载器。
+位置：Transport、DownloadConfiguration、ChunkDownloader、FusionDownloader、DownloadService.Chunking、DownloadScheduler、DownloadJob、Settings、MainWindow、H2Bench、OpenSslTls。
+
+**70. 协议按 host 识别，不按网盘写死；H2 优先，H1-only 走最小 H1 路线（2026-12-29 用户拍板 1A+2A）。**
+同一家网盘会同时出现 H2 host 和 H1-only host（夸克实测：`dl-pc-zb.pds.quark.cn` 是 H1-only，`dl-pc-sz.drive.quark.cn` / `dl-pc-zb.drive.quark.cn` 是 H2）；其余七家下载 host 由取链动态返回，禁止按网盘写死协议。协议缓存键必须含 `host + port + 代理路由`（PikPak 强制代理、系统代理开关变化不能串用）；每个 host 每个进程只探测一次，第一次真实分片请求即探测，不额外发探测请求、不周期轮询；请求先要 H2，WinHTTP 自动退 1.1 时读 `resp.Version` 标记 H1；H2 成功后普通网络错误不降级 H1；H1 缓存后不再尝试 H2；只有协议级错误/连接失败才失效重探，失败按实测退避。H1 最小路线：每连接 1 请求；TCP 目标 = 流目标 1:1（受 115 URL `c` 等 provider 上限和 2048 物理上限约束，不套 H2 的 `MaxConnections` 48/128）；初始 TCP 按每 pool 目标流数用 `InitialTcpCount` 推导（约 2√N），之后按实测吞吐试探升到流目标，失败回退并指数退避；禁用 H2 的每连接流上限、`MaybeProbeUp`、`NoteSuccess` 倍增、零吞吐看门狗和整池降级；H1/H2 混合多链按 pool 分别计算目标；限速时流与 TCP 同步降/恢复，降 TCP 先停派发、在途归零再释放；多任务仍每任务独立，不共享总流预算。H2 零吞吐退役采样数、连接失败退役阈值也按基线/每连接流数推导，不写死 3 秒/3 次。
+2026-12-31 用户要求每网盘可选协议：默认「自动」保持上述按 host 自动识别；显式选 H1/H2 时用独立协议键（`|h1`/`|h2`）隔离，不污染自动 host 缓存；强制 H1 在取池前钉成 H1 走 H1 路线，强制 H2 首次仍允许回退 H1 保底；设置项为 `ProtocolQuark/Uc/Aliyun/Xunlei/C139/Pan115/Tianyi/PikPak`（0=自动，1=H1，2=H2），由 `PanProtocolPolicy` 发布到传输层。
+位置：H2ChunkTransport.HostProtocolState/ProtocolKeyFor/MarkHostProtocol/OpenAsync/TuneH1Connections/SetTargetStreams/BeginThrottle/UpdateThrottleTarget/EndThrottle/WatchConnectionThroughput/RetireFailureThreshold、AdaptiveTuning.H1TargetConnections/H1InitialTcpCount/ZeroThroughputRetireSamples/RetireFailureThreshold、PanProtocolPolicy、DownloadPolicy.ProtocolFor、DownloadConfiguration.ProtocolPreference、ChunkRequest.ProtocolPreference。
+
+**71. H1 连接失败要降目标、空闲要收缩、重试退避不占 worker、读超时不杀 worker（2026-12-29 实测后补）。**
+H1 连接级失败按窗口累计，阈值 `H1FailurePressureThreshold` 按当前 TCP 目标 sqrt 推导，达到阈值降 TCP 并指数退避；trial 期间失败达阈值立即回退；`H1ActiveStreams` 跟踪活跃流，活跃不足目标一半且持续 `H1ObservationWindowTicks`（按基线样本 log2 推导）时按 `H1IdleShrinkTarget` 收缩（保留 1.5x 活跃、一次最多减半、滞回+冷却），避免 512/2048 条空闲 TCP 占服务端连接槽；`ChunkDownloader.ContinueWithDelay` 队列路径改为 `Chunk.MarkCooldownMs` + 回队，worker 不睡在退避里；`OperationCanceledException`（读流 inner token 超时）按读超时重试，不能落到通用 catch 记致命错误让 worker 退出；`MaybeReportPool` 只打摘要（活跃/空闲/退役/收缩 + sqrt 样本），不打印整条在途分布；协议标签 Unknown 用 `[?]`，调试行用 `ChunkResponse.Protocol` 实际协议。H2 共享 worker/重试/日志/OCE 修复；H2 空闲连接收缩未改，H2 容量模型按流目标预留，避免与扩容试探打架。
+位置：H2ChunkTransport.NoteH1ConnectionFailure/TuneH1Connections/MarkH1Active/MarkH1Inactive/Release/AcquireAsync/MaybeReportPool、AdaptiveTuning.H1FailurePressureThreshold/H1ObservationWindowTicks/H1ShouldShrinkIdle/H1IdleShrinkTarget、Chunk.MarkCooldownMs、ChunkDownloader.ContinueWithDelay/Download、DownloadService worker、IChunkTransport.ChunkResponse.Protocol。
+
+**72. 协议识别日志必须可见，`[?]` 不得作为首条摘要打印；连接级自动重试日志不刷 `[错误]`（2026-12-29 用户反馈后补）。**
+`LogClassify.TracePrefixes` 不得包含 `[h2]`；`[h1]`/`[h2]` 协议识别与连接池摘要按专业级进「详细」视图；`[?]` 归诊断级；`MaybeReportPool` 在 `ProtocolState.Protocol == Unknown` 时直接返回，等 `MarkHostProtocol` 识别后再打摘要。`ChunkDownloader` 对 `HttpRequestException`/`SocketException` 的可重试连接中断记 `[信息] 分片 N 连接中断，准备重试，...` 并带内层异常类型/HResult/消息（截断 400 字）；其他 momentum 错误仍记 `[错误]`。不得把 `[h2]` 再放回诊断前缀，不得在协议未识别时打印 `[?]` 摘要。
+位置：LogClassify.TracePrefixes、H2ChunkTransport.MaybeReportPool、ChunkDownloader.Download/DescribeNetworkError。
+
+**73. 面包屑层数必须按「祖先栈 + 当前 fid」计算，不能把 `_fidStack` 当成含当前目录（2026-12-29 用户反馈后补）。**
+`_fidStack` 只存祖先 fid（不含当前目录），`_pathList` 存对应目录名，正常导航两者层数相等；`BuildCrumbs` 的截断上限是 `chain.Count`，不是 `chain.Count - 1`；最后一层 `Fid` 必须用 `_curFid` 兜底（`(i + 1 < chain.Count) ? chain[i + 1] : _curFid`）。禁止再出现 `maxDepth = chain.Count - 1` 或 `Fid = chain[i + 1]` 无兜底，否则子目录面包屑会退回根目录/父目录，并连带截断 `CurrentShareRelDir`。
+位置：MainWindow.Browse.Files.BuildCrumbs、OnBreadcrumbClick、EnterFolder、OnUp、MainWindow.Browse.CurrentShareRelDir。
+
+**74. 待取链任务必须显示为占位行，且流式加入；占位行不得可操作（2026-12-29 用户要求后补；落盘与 Dest 要求见 75）。**
+任务页必须先把还没轮到取链的文件铺成 `JobState.WaitingLink` 占位行（`TaskItem` 的 `Job` 带预留 `Dest`、`SkipPersist=false`，见 75），取链/准备时用 `AttachJob` 原地接上真实任务，不换行、不重复、不丢行；未取得直链/本地已存在标 `Skipped`，取消/异常必须清理剩余 WaitingLink 行。上千文件必须通过 `AddPendingRowsStreamingAsync` 每 40 条 `AddTaskRows` 后 `Dispatcher.Yield(DispatcherPriority.Background)`，禁止一次性把上千行塞进 UI。占位行必须写入 pending/state（见 75），不得显示暂停/取消/定位/播放/删除本地等空操作，不得让 `CanPlay`/`CanLocate` 返回 true；「进行中」筛选与底部等待取链计数必须包含 WaitingLink。
+位置：DownloadScheduler.JobState.WaitingLink、TaskItem.AttachJob/CanLocate/CanPlay/StatusText、MainWindow.Download.Fetch.AddPendingRowsStreamingAsync/AttachPendingRow/MarkPendingRowsSkipped/CleanupPendingRows、MainWindow.Tasks.TaskFilterPredicate/UpdateTaskFilterCounts/OnTaskContextMenuOpened/OnTaskPauseResume、MainWindow.BottomBar、MainWindow.Pending.SyncPendingCore。
+
+**75. 只移除取链阶段的灵动岛进度，下载阶段与统计阶段灵动岛必须保留；待取链占位行必须带真实 Dest 并进入未完成持久化（2026-12-29 用户反馈后修正）。**
+只移除取链阶段进度：不得再调用 `SetIslandChainProgress`、`ClearIslandChainProgress`，也不得让 `ShowIsland` 与取链进度组合出「下载中 N · 直链准备 X/Y」。下载阶段 `ShowIsland` 与统计阶段 `SetIslandStage`（「正在统计文件…」）必须保留，不得再删；`ShowIslandNotice`、更新包进度/完成、续期/登录提示等其他灵动岛也必须保留。待取链占位行创建时必须用 `ResolveEnqueueDest` 预留真实 `Dest` 并写入 `Pending.Dest`，不得 `SkipPersist=true`、不得 `Dest=""`；`SyncPendingCore` 必须持久化 WaitingLink，轻量指纹必须包含 WaitingLink，Skipped 必须算终态清理旧记录；流式铺完占位行后必须 `FlushPendingNow` 强制落盘，让右上角「未完成」立刻出现且可续传；`BuildJobs`/`StartDownloadFromItems` 必须复用占位行 Dest，`CommitResumedJobs` 必须把 WaitingLink 占位行原地 `AttachJob`，不能当活跃任务跳过；占位行 `IsPlaceholder` 不得定位/播放/删除本地。
+位置：MainWindow.Download.Fetch.ShowIsland/SetIslandStage 调用点（保留）、SetIslandChainProgress/ClearIslandChainProgress 调用点（禁止）、CreatePendingTaskItem/AddPendingRowsStreamingAsync/BuildJobs/StartDownloadFromItems/QueueInChunksAsync、MainWindow.Pending.SyncPendingCore/FlushPendingNow、MainWindow.Pending.Resume.CommitResumedJobs、TaskItem.IsPlaceholder/CanLocate/CanPlay、MainWindow.Tasks.OnTaskDeleteLocal/OnTaskContextMenuOpened、MainWindow.Browse.OnLocateTaskFile。
+
+**76. 链式保险箱必须后写后端优先，写不进的后端必须删除旧值；迅雷验证码/设备号必须与 pan_token 同一套 OAuth（2026-12-31 实测后补）。**
+`ChainedSecretVault.TryGet` 必须从链尾往前读（DPAPI 优先），`Set` 对返回 false 的后端必须调用 `Delete` 清掉旧值；禁止让 Windows 凭据管理器里写不进新长凭证的旧短值继续盖住 DPAPI 里的新 `xlrec`。`XunleiClient` 必须按 pan_token 的 JWT aud 选择 OAuth 与 captcha 路线：App token 用纯 HTTP App captcha（`captcha/init` + App client_id），网页 token 用网页路线（WebView2 取 `captcha_<WebClientId>`）；网页 token 的 pan 请求必须保留网页设备号 `wdi10.<64hex>`，不得被 App 设备号覆盖；网页 token 配 App captcha 会被服务端判 `client_id not match`。`XunleiTokenRenewer` 必须全局串行、同旧 refresh_token 复用结果，网页/账号两套 refresh_token 不得混用。
+位置：ChainedSecretVault.TryGet/Set、XunleiClient 构造函数/SendWithCaptchaAsync/InitCaptchaAsync、XunleiTokenRenewer.RenewAsync、XunleiLoginService.RefreshWebAsync。

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
@@ -77,10 +77,10 @@ public class DownloadConfiguration : ICloneable, INotifyPropertyChanged
         }
     }
 
-    /// <summary>取流通道。默认走 Windows 自带的 SChannel（）； UC 必须换成 ，否则 CDN 会按 TLS 指纹回 403。</summary>
+    /// <summary>取流通道。当前固定走 HTTP/2 多路复用通道。</summary>
     public IChunkTransport Transport
     {
-        get { return _transport ?? HttpChunkTransport.Instance; }
+        get { return _transport ?? H2ChunkTransport.Instance; }
         set
         {
             _transport = value;
@@ -97,18 +97,18 @@ public class DownloadConfiguration : ICloneable, INotifyPropertyChanged
     /// <summary>末段补片的最小切分粒度（默认 64KB，对齐 refs/YunX 的 MIN_ELASTIC_BLOCK）。</summary>
     private long _tailRefillMinBytes = 64L * 1024;
     private int _preemptMaxPerRound = 3;
-    private double _preemptSpeedRatio = 0.34;
-    private long _lowestSpeedLimit = 16L * 1024;
+    private double _preemptSpeedRatio = 0.5;
+    private long _lowestSpeedLimit = 0;
     private int _lowestSpeedLimitSeconds = 10;
     private int _maxSpeedReconnects = 3;
     /// <summary>2026-11-05：动态慢阈值（由 DownloadService 监控任务实时更新），见 。</summary>
     private long _dynamicSlowThresholdBps;
     /// <summary>2026-11-05：相对慢阈值比例，默认 0.5（对齐 refs/YunX 的 avgPerConn/2）。</summary>
     private double _dynamicSlowRatio = 0.5;
-    /// <summary>2026-11-05：整体限速判定的最少样本数，默认 4。</summary>
-    private int _overallSlowMinSamples = 4;
-    /// <summary>2026-11-05：整体限速抑制窗口的粘滞时长，默认 30 秒。</summary>
-    private int _overallSlowHoldMs = 30_000;
+    /// <summary>整体限速判定的最少样本数（统计下限，不是环境阈值）。</summary>
+    private int _overallSlowMinSamples = 2;
+    /// <summary>整体限速粘滞时长：运行时由 PreemptIntervalMs 推导，不再写死 30 秒。</summary>
+    private int _overallSlowHoldMs = 0;
     /// <summary>2026-11-05：整体限速进行中的实时标记（由 DownloadService 监控任务维护）。</summary>
     private volatile bool _overallSlowActive;
     /// <summary>2026-11-21：整体限速时是否**抑制慢连接重连**（由 DownloadService 维护，只读）。</summary>
@@ -117,8 +117,8 @@ public class DownloadConfiguration : ICloneable, INotifyPropertyChanged
     private volatile bool _endgameNow;
     /// <summary>2026-11-21：本轮生效的「死亡底线」字节/秒，由 DownloadService 每轮按同伴中位数收缩。</summary>
     private long _slowDeathFloorBps = GeZi.Core.Support.SlowWatchdog.DeathFloorBps;
-    /// <summary>2026-11-05：慢分片判定的绝对下限，默认 12 KB/s。</summary>
-    private long _preemptMinBps = 12L * 1024;
+    /// <summary>慢分片判定的绝对下限：运行时由本任务实测中位数动态写入，不再写死 12 KB/s。</summary>
+    private long _preemptMinBps = 0;
     /// <summary>2026-11-05：收尾期在飞连接数门槛，默认 3。</summary>
     private int _preemptEndgameInflight = 3;
     /// <summary>2026-11-07：「服务端忽略 Range 回 200」的容忍闸门（每个任务一个实例，可为 null）。</summary>
@@ -161,6 +161,12 @@ public class DownloadConfiguration : ICloneable, INotifyPropertyChanged
         get { return _batchMaxBytes; }
         set { _batchMaxBytes = value; }
     }
+
+    /// <summary>2026-12-28：任务标识（用于每任务重连配额/H2 上下文隔离）。</summary>
+    public string TaskId { get; set; } = "";
+
+    /// <summary>2026-12-31：协议选择（0=自动，1=强制 H1，2=强制 H2）。</summary>
+    public int ProtocolPreference { get; set; } = 0;
 
     /// <summary>是否启用「慢连接抢占」（动态再切分）。</summary>
     /// <summary>是否启用「播放优先级」（边下边看）。</summary>
@@ -257,7 +263,7 @@ public class DownloadConfiguration : ICloneable, INotifyPropertyChanged
         get { return _preemptSpeedRatio; }
         set
         {
-            _preemptSpeedRatio = value <= 0 ? 0.34 : value;
+            _preemptSpeedRatio = value <= 0 ? 0.5 : value;
             OnPropertyChanged();
         }
     }
@@ -335,6 +341,15 @@ public class DownloadConfiguration : ICloneable, INotifyPropertyChanged
 
     /// <summary>用户设置的并发（限速降并发后用它恢复）。</summary>
     public int UserParallelCount { get; set; }
+
+    private int _activeStreamLimit;
+
+    /// <summary>2026-12-28：当前自适应活跃流上限（H2 目标流数用；0=回退 ParallelCount）。</summary>
+    public int ActiveStreamLimit
+    {
+        get => Volatile.Read(ref _activeStreamLimit);
+        set => Volatile.Write(ref _activeStreamLimit, value);
+    }
 
     /// <summary>UI 提示回调（限速/恢复时让用户明确感知，不让他以为是 bug）。</summary>
     public Action<string> Notice { get; set; }

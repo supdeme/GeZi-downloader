@@ -1,4 +1,4 @@
-// GeZi —— 多网盘下载器 (Multi-cloud downloader)
+﻿// GeZi —— 多网盘下载器 (Multi-cloud downloader)
 
 // MainWindow partial（拆分自 MainWindow.PanState.cs）：网盘会话校验、容量刷新、清理续费与空状态
 
@@ -22,6 +22,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;   // RenderTargetBitmap（主题切换的双快照）
 using System.Windows.Threading;
 using GeZi.Core.Api;
+using GeZi.Core.Accounts;
 using GeZi.DownloadEngine;
 using GeZi.Core.Models;
 using GeZi.Core.Support;
@@ -132,7 +133,7 @@ namespace GeZi
 
             // 即反馈：续期开内嵌登录，几十秒无变化会茫然。
             if (started)
-                try { ShowIslandNotice("正在为 " + PanUrlParser.DisplayNameOf(kind) + " 续期，请稍候…"); } catch { /* 灵动岛提示失败不影响续期流程。 */ }
+                try { ShowIslandNotice(PanUrlParser.DisplayNameOf(kind) + "续期中…"); } catch { /* 灵动岛提示失败不影响续期流程。 */ }
         }
 
         /// <summary>PikPak 手动续期：重跑一次本家校验，并按结果给灵动岛 + 软弹窗提示。</summary>
@@ -140,7 +141,7 @@ namespace GeZi
         {
             if (_panAccount.PanLiveValidating)
             {
-                try { ShowIslandNotice("正在校验登录状态，请稍候…"); } catch { /* 灵动岛提示失败不影响续期流程。 */ }
+                try { ShowIslandNotice("正在校验登录状态…"); } catch { /* 灵动岛提示失败不影响续期流程。 */ }
                 return;
             }
             await ValidatePanSessionsAsync(kind).ConfigureAwait(true);
@@ -357,22 +358,32 @@ namespace GeZi
             string n;
             if (_panAccount.PanNick.TryGetValue(kind, out n) && !string.IsNullOrEmpty(n))
             {
-                // 🚨2026-11-02：磁盘纠正内存；PanNick 串台。
+                // 2026-12-30：不再用磁盘档案覆盖内存昵称。磁盘档案可能被串号污染
+                // （夸克档案写成阿里昵称/头像），而 PanNick 来自本家登录/校验结果；
+                // 档案只在内存为空时由 PanAccountName 回退，且会跳过明显串家的头像。
+                string av;
+                if (_panAccount.PanAvatar.TryGetValue(kind, out av)
+                    && AccountStore.IsAvatarFromOtherPan(kind, av))
+                    return "";
+                if (AccountStore.IsNickFromOtherPan(kind, n))
+                    return "";
+                bool generic = string.Equals(n, FallbackNick, StringComparison.Ordinal)
+                    || string.Equals(n, "UC网盘用户", StringComparison.Ordinal);
+                if (!generic)
+                    return n;
+                // 接口没给昵称时，才允许回退到干净的磁盘档案；串家档案不采用。
                 try
                 {
                     var primary = AccountStore.GetPrimary((int)kind);
-                    string truth = primary != null ? primary.DisplayName : null;
-                    if (!string.IsNullOrEmpty(truth) && !string.Equals(truth, n, StringComparison.Ordinal))
-                    {
-                        LogDetail(PanUrlParser.DisplayNameOf(kind) + " 昵称与账号档案不一致（缓存 "
-                            + n + " / 档案 " + truth + "），已按档案纠正。");
-                        _panAccount.PanNick[kind] = truth;
-                        return truth;
-                    }
+                    if (primary != null
+                        && !AccountStore.IsAvatarFromOtherPan(kind, primary.AvatarUrl)
+                        && !AccountStore.IsNickFromOtherPan(kind, primary.Nick)
+                        && !string.IsNullOrEmpty(primary.DisplayName))
+                        return primary.DisplayName;
                 }
                 catch
                 {
-                    // GetPrimary 已 catch；读不到沿用内存 PanNick。
+                    // 档案读不到就保留通用昵称。
                 }
                 return n;
             }
@@ -521,6 +532,7 @@ namespace GeZi
                 return;
             }
             _panAccount.PanLiveValidating = true;
+            _panAccount.PanLiveScheduled = false;
             // 启动预热：状态卡转圈，告知还在验证。
             SetPanStateBusy(true);
             try
@@ -559,8 +571,12 @@ namespace GeZi
                     }
                     ordered.Add(kind);
                 }
+                bool xunleiLast = false;
                 if (!onlyKind.HasValue)
                 {
+                    // 迅雷验证码可能慢；单独放最后，避免它卡住其他家的批次与状态刷新。
+                    if (ordered.Remove(PanKind.Xunlei))
+                        xunleiLast = true;
                     PanKind active = _panAccount.ActiveKind;
                     int lastBrowse = _settings.LastBrowsePanKind;
                     ordered.Sort((a, b) =>
@@ -577,6 +593,13 @@ namespace GeZi
                     for (int j = i; j < ordered.Count && j < i + batchSize; j++)
                         tasks.Add(ValidateOnePanAsync(ordered[j]));
                     await Task.WhenAll(tasks).ConfigureAwait(true);
+                }
+                if (xunleiLast)
+                {
+                    // 其他家先出结果；迅雷慢也不影响它们显示。
+                    RefreshPanCards();
+                    RefreshPanStateList(force: true);
+                    await ValidateOnePanAsync(PanKind.Xunlei).ConfigureAwait(true);
                 }
             }
             finally
@@ -606,6 +629,9 @@ namespace GeZi
                         return;
                     bool ok = false;
                     string nick = "";
+                    string avatar = "";
+                    string accountKey = "";
+                    PanLoginState lastState = null;
                     if (LinkRoutePolicy.ChannelOf(kind) == LinkChannel.QuarkLike)
                     {
                         // 2026-12-26：账号库优先（凭证只在账号库、配置字段为空时旧版拿空串校验必败）。
@@ -617,6 +643,9 @@ namespace GeZi
                             var r = await c.ValidateAsync().ConfigureAwait(true);
                             ok = r.Item1;
                             nick = r.Item2;
+                            avatar = c.AvatarUrl ?? "";
+                            accountKey = c.AccountSig ?? "";
+                            lastState = c.LoginState;
                         }
                         catch
                         {
@@ -652,6 +681,9 @@ namespace GeZi
                             var r = await p.ValidateAsync().ConfigureAwait(true);
                             ok = r.Item1;
                             nick = r.Item2;
+                            avatar = p.AvatarUrl ?? "";
+                            accountKey = p.AccountId ?? "";
+                            lastState = (p as IPanLoginStateSource)?.LoginState;
                         }
                         catch
                         {
@@ -671,20 +703,28 @@ namespace GeZi
                     {
                         _panAccount.PanLive[kind] = true;
                         _panAccount.PanNeedRenew.Remove(kind);
+                        // 2026-12-31：账号状态持久化——实测通过即恢复 Ok。
+                        try { AccountStore.MarkState((int)kind, PrimaryKeyOf(kind), AccountState.Ok); }
+                        catch { /* 状态标记失败不影响登录态 */ }
                         // 通过⇒撤「已过期」红字（ShowLoginExpired）。
                         if (kind == _panAccount.ActiveKind)
                             _panAccount.LoginExpired = false;
+                        if (AccountStore.IsNickFromOtherPan(kind, nick))
+                            nick = "";
                         _panAccount.PanNick[kind] = nick ?? "";
-                        // 🚨夸克勿走：account/info 在 pan.quark.cn。
+                        _panAccount.PanAvatar[kind] = avatar ?? "";
+                        _panAccount.PanAccountKey[kind] = accountKey ?? "";
+                        // 2026-12-30：夸克也写回真实昵称/头像——旧版跳过夸克，导致被串号污染的
+                        // 「夸克档案写成阿里昵称/头像」永远修不回来；兜底昵称不写，避免覆盖真实昵称。
                         try
                         {
-                            if (kind != PanKind.Quark
-                                && !string.IsNullOrEmpty(nick)
-                                && !string.Equals(nick, FallbackNick, StringComparison.Ordinal))
+                            if (!string.IsNullOrEmpty(nick)
+                                && !string.Equals(nick, FallbackNick, StringComparison.Ordinal)
+                                && !string.Equals(nick, "UC网盘用户", StringComparison.Ordinal))
                             {
                                 // 2026-12-26：账号库优先（与校验用的凭证一致，配置字段为空时也能写回昵称）。
                                 string plain = PanCredentialFor(kind);
-                                AccountStore.UpdateNickByCookie((int)kind, plain, nick);
+                                AccountStore.UpdateNickByCookie((int)kind, plain, nick, avatar);
                             }
                         }
                         catch
@@ -698,6 +738,12 @@ namespace GeZi
                     {
                         // 🚨验证失败须撤在线标记。
                         _panAccount.PanLive[kind] = false;
+                        // 2026-12-31：只有服务端明确判失效才持久化 NeedsRelogin；网络/风控/未知不标。
+                        if (lastState != null && lastState.NeedsRelogin)
+                        {
+                            try { AccountStore.MarkState((int)kind, PrimaryKeyOf(kind), AccountState.NeedsRelogin); }
+                            catch { /* 状态标记失败不影响后续续期 */ }
+                        }
                         LogDetail(PanUrlParser.DisplayNameOf(kind)
                             + " 登录态实测未通过（凭证可能已过期，解析时会用保存的凭证现建客户端）。");
 
@@ -739,6 +785,8 @@ namespace GeZi
             {
                 _panAccount.PanLive.Remove(onlyKind.Value);
                 _panAccount.PanNick.Remove(onlyKind.Value);
+                _panAccount.PanAvatar.Remove(onlyKind.Value);
+                _panAccount.PanAccountKey.Remove(onlyKind.Value);
                 _panAccount.PanNeedRenew.Remove(onlyKind.Value);
                 // 容量同废：换号不留旧值。
                 _panAccount.PanUsed.Remove(onlyKind.Value);
@@ -748,6 +796,8 @@ namespace GeZi
             }
             _panAccount.PanLive.Clear();
             _panAccount.PanNick.Clear();
+            _panAccount.PanAvatar.Clear();
+            _panAccount.PanAccountKey.Clear();
             _panAccount.PanUsed.Clear();
             _panAccount.PanTotal.Clear();
             _panAccount.PanLiveDone = false;
@@ -841,33 +891,5 @@ namespace GeZi
             catch { _emptyStatePending = false; }
         }
 
-        // ---- 风控参谋：结束采集 ----
-
-        /// <summary>在任务终态帧调用一次，把 的最终观测写进 AdvisorStore。</summary>
-        private void RecordAdvisorSample(TaskItem item, bool completed)
-        {
-            try
-            {
-                if (item == null || item.Job == null || item.Job.Pending == null) return;
-                // 未跑起来的样本无价值。
-                if (item.WorkerCount <= 0 && item.PeakBps <= 0) return;
-
-                var sample = new AdvisorSample
-                {
-                    PanKind = item.Job.Pending.PanKind,
-                    Threads = item.WorkerCount,
-                    PeakBps = (long)item.PeakBps,
-                    Stalled = item.StalledOnce,
-                    Completed = completed,
-                    TimeTicks = DateTime.UtcNow.Ticks,
-                };
-                AdvisorStore.RecordSample(sample);
-                // 样本仅落盘；卡片/弹窗查看时再取。
-            }
-            catch
-            {
-                // AdvisorStore.Save 自 catch；RecordSample 不抛。
-            }
-        }
     }
 }

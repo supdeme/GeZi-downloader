@@ -111,6 +111,7 @@ namespace GeZi
         {
             // 加载配置回填控件时也会触发 Checked，必须挡掉（否则会把 System 又写回成具体值）
             if (_applyingSettings) return;
+            if (BlockSettingsWhenBusy(sender)) return;
 
             AppTheme want;
             if (_settingsPage.ThemeDarkRadio.IsChecked == true) want = AppTheme.Dark;
@@ -125,10 +126,10 @@ namespace GeZi
                     _settings.Theme = want;
                     SettingsStore.Save(_settings);
                     UpdateThemeHint();
-                    // 「当前状态」四行与四张网盘卡的颜色都是构建时从资源里取的，
-                    // 换肤后必须重建一次，否则会停留在旧主题的配色上。
-                    try { RefreshPanStateList(); } catch { }
-                    try { RefreshPanCards(); } catch { /* 四张网盘卡的颜色是构建时从资源取的；这次没重建只是停留旧主题配色，下次换肤或登录刷新会重建。 */ }
+                    // 「当前状态」八行与八张网盘卡的文字画刷已改为动态资源；
+                    // 这里仍强制重建一次，顺带刷新胶囊底色等构建时取色的细节。
+                    try { RefreshPanStateList(force: true); } catch { }
+                    try { RefreshPanCards(); } catch { /* 卡片文字画刷是动态资源；刷新失败下次登录/校验仍会重画。 */ }
                     Log(ThemeLogText(want));
                 };
 

@@ -1,4 +1,4 @@
-// GeZi —— 多网盘下载器 (Multi-cloud downloader)
+﻿// GeZi —— 多网盘下载器 (Multi-cloud downloader)
 
 using System;
 using System.Collections.Generic;
@@ -40,6 +40,16 @@ namespace GeZi
         public int ThreadsTianyi { get; set; } = 0;
         public int ThreadsPikPak { get; set; } = 0;
 
+        // 2026-12-31 每网盘协议选择：0=自动（默认，按 host 自动识别），1=强制 H1，2=强制 H2。
+        public int ProtocolQuark { get; set; } = 0;
+        public int ProtocolUc { get; set; } = 0;
+        public int ProtocolAliyun { get; set; } = 0;
+        public int ProtocolXunlei { get; set; } = 0;
+        public int ProtocolC139 { get; set; } = 0;
+        public int ProtocolPan115 { get; set; } = 0;
+        public int ProtocolTianyi { get; set; } = 0;
+        public int ProtocolPikPak { get; set; } = 0;
+
         /// <summary>目标在机械盘时的连接数上限（= 同时进行的 Range 请求数）。</summary>
         /// <summary>机械盘（HDD）并发上限。</summary>
         public int HddMaxConcurrency { get; set; } = 32;
@@ -47,7 +57,7 @@ namespace GeZi
         /// <summary>2026-12-26：手动指定磁盘类型（0=自动检测，1=固态硬盘 SSD，2=机械硬盘 HDD）。</summary>
         public int DiskMediaOverride { get; set; } = 0;
 
-        /// <summary>2026-12-26：内存写缓存（临时中转站）总预算 MB；0 = 自动（128 MB）。</summary>
+        /// <summary>2026-12-26：内存写缓存（临时中转站）总预算 MB；0 = 自动（128 MB，单任务封顶 64 MB）。</summary>
         public int MemoryBufferMb { get; set; } = 0;
 
         /// <summary>每个 host 最多开几条 HTTP/2 连接（默认 48，与引擎侧的既有常量一致）。</summary>
@@ -71,9 +81,6 @@ namespace GeZi
 
         /// <summary>用户是否动过「链接池换链加速」开关。</summary>
         public bool LinkPoolConfigured { get; set; }
-
-        /// <summary>走 HTTP/2 通道（默认开）。</summary>
-        public bool UseH2 { get; set; } = true;
 
         /// <summary>【已废弃，仅保留字段兼容旧配置】「未完成」入口静音标志（2026-11-03 引入，2026-11-04 废弃）。</summary>
         [System.Obsolete("2026-11-04 废弃：静音会让「未完成」入口永久消失，改用「有条数就显示」。", false)]
@@ -198,7 +205,7 @@ namespace GeZi
 
         public string Who { get; set; } = "";
 
-        /// <summary>/ 这两项缓存**属于哪个账号**（账号稳定 uid）。</summary>
+        /// <summary>旧版全局缓存键（已废弃：昵称/头像缓存改为 PanAccount.PanNick/PanAvatar/PanAccountKey 按网盘隔离）。</summary>
         public string WhoAccountKey { get; set; } = "";
 
         /// <summary>账号头像 URL（登录时从 account/info 探测到的）。</summary>
@@ -248,7 +255,7 @@ namespace GeZi
 
         // ---- 检查更新（2026-10-11） ----
 
-        /// <summary>上次检查更新的时刻（，本地时间）。</summary>
+        /// <summary>上次尝试检查更新的时刻（成功或失败都记录，本地时间）。</summary>
         public long UpdateLastCheckTicks { get; set; }
 
         /// <summary>上次查到的最新版本号（"4.4.5"）。</summary>
@@ -263,8 +270,11 @@ namespace GeZi
         /// <summary>🚨 2026-11-14：上次「迅雷自动续期失败」的时刻（UTC Ticks），0 = 从未失败。</summary>
         public long XunleiRenewFailedTicks { get; set; }
 
-        /// <summary>2026-12-22：用户勾过「此后不再提示」的网盘（PanKind 枚举名）。</summary>
+        /// <summary>2026-12-22：用户勾过「此后不再提示」的网盘（PanKind 枚举名，旧版按网盘记）。</summary>
         public List<string> ThreadRiskWarnSkipped { get; set; } = new List<string>();
+
+        /// <summary>2027-01-01：勾过一次「此后不再提示」后，八家网盘统一不再弹线程风险提示。</summary>
+        public bool ThreadRiskWarnSkippedAll { get; set; }
     }
 
     /// <summary>主窗口「关闭」按钮的行为。</summary>
@@ -403,11 +413,24 @@ namespace GeZi
             if (s.AltLinks < 1) s.AltLinks = 1;
             if (s.AltLinks > 5) s.AltLinks = 5;
             if (s.H2MaxConnections <= 0) s.H2MaxConnections = 48;
-            if (s.H2MaxConnections > 64) s.H2MaxConnections = 64;
+            if (s.H2MaxConnections > 128) s.H2MaxConnections = 128;
             if (s.H2MaxConnections < 2) s.H2MaxConnections = 2;
             if (s.ConcurrentTasks <= 0) s.ConcurrentTasks = 3;
+            // 2026-12-28：内存写缓冲只允许 0/64/128/256/512；非法值归 0（自动），避免界面显示 Auto 实际仍用非法值。
+            if (s.MemoryBufferMb != 0 && s.MemoryBufferMb != 64 && s.MemoryBufferMb != 128
+                && s.MemoryBufferMb != 256 && s.MemoryBufferMb != 512)
+                s.MemoryBufferMb = 0;
             // 老配置无 ClipboardAutoParseSet→默认「开」，免 false 静默关功能（见属性注释）。
             if (!s.ClipboardAutoParseSet) s.ClipboardAutoParse = true;
+            // 2026-12-31：协议选择只允许 0/1/2，非法值归自动。
+            s.ProtocolQuark = PanProtocolPolicy.Normalize(s.ProtocolQuark);
+            s.ProtocolUc = PanProtocolPolicy.Normalize(s.ProtocolUc);
+            s.ProtocolAliyun = PanProtocolPolicy.Normalize(s.ProtocolAliyun);
+            s.ProtocolXunlei = PanProtocolPolicy.Normalize(s.ProtocolXunlei);
+            s.ProtocolC139 = PanProtocolPolicy.Normalize(s.ProtocolC139);
+            s.ProtocolPan115 = PanProtocolPolicy.Normalize(s.ProtocolPan115);
+            s.ProtocolTianyi = PanProtocolPolicy.Normalize(s.ProtocolTianyi);
+            s.ProtocolPikPak = PanProtocolPolicy.Normalize(s.ProtocolPikPak);
             // 2026-12-23：迅雷旧默认 16 迁移到 8（16 路实测部分分片 503）。
             // 只在首次迁移时改：用户之后在设置里手动选 16 会写 ConfigVersion=1，不再被改回。
             if (s.ConfigVersion < 1)

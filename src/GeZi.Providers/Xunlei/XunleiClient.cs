@@ -1,4 +1,4 @@
-// GeZi —— 多网盘下载器 (Multi-cloud downloader)
+﻿// GeZi —— 多网盘下载器 (Multi-cloud downloader)
 
 using System;
 using System.Collections.Generic;
@@ -25,14 +25,26 @@ namespace GeZi.Providers.Xunlei
         /// <summary>网页路线取验证码的钩子（由 UI 层注入）。</summary>
         public Func<string, Task<(string captcha, string deviceId, string altDeviceId)>> CaptchaRefresher;
 
+        /// <summary>网页路线取码器缓存失效钩子（由 UI 层注入；服务端拒绝旧 captcha 时清缓存）。</summary>
+        public Action CaptchaInvalidated { get; set; }
+
+        /// <summary>启动快速校验：遇到验证码先按登录有效处理，不打开隐藏 WebView2；验证码延后到列目录/取链时再取。</summary>
+        public bool DeferCaptcha { get; set; }
+
+        /// <summary>最近一次校验是否因验证码被延后（供上层决定是否后台加载目录/容量）。</summary>
+        public bool CaptchaDeferred { get; private set; }
+
         private string _panToken;
         private string _captchaToken;
 
-        /// <summary>账号登录的 refresh_token（用于请求层 401 自动续期；没有则为空）。</summary>
-        private readonly string _refreshToken;
+        /// <summary>账号登录的 refresh_token（用于请求层 401 自动续期；刷新后会轮换）。</summary>
+        private string _refreshToken;
 
         /// <summary>网页登录的 refresh_token（同上；与账号登录是两套 OAuth 客户端）。</summary>
-        private readonly string _webRefreshToken;
+        private string _webRefreshToken;
+
+        /// <summary>最近一次请求层续期前的旧 pan_token（宿主据此把新令牌写回对应账号行）。</summary>
+        public string LastRenewedOldPanToken { get; private set; } = "";
 
         /// <summary>请求层自动续期只做一次：新 token 仍 401 就直接失败，避免风暴。</summary>
         private bool _tokenRenewTried;
@@ -83,8 +95,19 @@ namespace GeZi.Providers.Xunlei
             _apiBase = string.IsNullOrEmpty(apiBase) ? XunleiConstants.ApiBase : apiBase.TrimEnd('/');
             _authBase = string.IsNullOrEmpty(authBase) ? XunleiConstants.AuthBase : authBase.TrimEnd('/');
             // 实测：缺 device_id 报 "device_id is empty"。
-            _deviceId = deviceId ?? "";
+            // 2026-12-31：网页设备号保留原样（wdi10.<64hex> 是网页登录签发 captcha 的那份）；
+            // 32 位 hex 统一小写；App 路线在请求前会换成 _appDeviceId。
+            string normalizedDev = XunleiProtocol.NormalizeDeviceId(deviceId);
+            _deviceId = !string.IsNullOrEmpty(deviceId) && deviceId.IndexOf('.') > 0
+                ? deviceId
+                : (normalizedDev ?? (deviceId ?? ""));
             _appDeviceId = appDeviceId ?? "";
+            // 2026-12-28：App 路线 captcha_sign 必须 32 位 hex 设备号；缺省/网页设备号时生成一个，
+            // 避免回退到 wdi10.… 被服务端 400 invalid captcha_sign。
+            if (!XunleiProtocol.IsIdentifier(_appDeviceId) && !XunleiProtocol.IsIdentifier(_deviceId))
+                _appDeviceId = XunleiProtocol.NewIdentifier();
+            if (string.IsNullOrEmpty(_deviceId) && XunleiProtocol.IsIdentifier(_appDeviceId))
+                _deviceId = _appDeviceId;
 
             _handler = new HttpClientHandler
             {
@@ -154,6 +177,13 @@ namespace GeZi.Providers.Xunlei
             _captchaToken = token ?? "";
         }
 
+        /// <summary>登录窗已校验过时，把昵称/头像带进重建的客户端（账号建档与头像展示用）。</summary>
+        public void SetAccountProfile(string accountName, string avatarUrl)
+        {
+            if (!string.IsNullOrEmpty(accountName)) _accountName = accountName;
+            if (!string.IsNullOrEmpty(avatarUrl)) _avatarUrl = avatarUrl;
+        }
+
         public bool HasCaptchaToken
         {
             get { return !string.IsNullOrEmpty(_captchaToken); }
@@ -163,6 +193,18 @@ namespace GeZi.Providers.Xunlei
         public string PanToken
         {
             get { return _panToken ?? ""; }
+        }
+
+        /// <summary>当前网页登录 refresh_token（持久化用；续期可能轮换）。</summary>
+        public string WebRefreshToken
+        {
+            get { return _webRefreshToken ?? ""; }
+        }
+
+        /// <summary>当前账号登录 refresh_token（持久化用；续期可能轮换）。</summary>
+        public string AppRefreshToken
+        {
+            get { return _refreshToken ?? ""; }
         }
 
         // ---- 分享列目录 ----
@@ -192,7 +234,7 @@ namespace GeZi.Providers.Xunlei
                     { "page_token", pageToken ?? "" },
                     // 缺 device_id 报 "device_id is empty"
                     { XunleiConstants.DeviceIdParam, _deviceId },
-                    { XunleiConstants.ClientIdParam, XunleiConstants.ClientId },
+                    { XunleiConstants.ClientIdParam, ResolveClientId() },
                 };
 
                 string url;
@@ -231,6 +273,17 @@ namespace GeZi.Providers.Xunlei
                         throw new QuarkApiException("该迅雷分享需要提取码。");
                     if (status == "PASS_CODE_ERROR")
                         throw new QuarkApiException("迅雷分享提取码错误。");
+
+                    if (!string.IsNullOrEmpty(status)
+                        && !string.Equals(status, "OK", StringComparison.OrdinalIgnoreCase))
+                    {
+                        // 2027-01-01：失效分享可能 HTTP 200 + files 空数组，不能当空目录解析成功。
+                        string statusText = PanJson.AsString(PanJson.Get(res, "share_status_text")) ?? "";
+                        if (status == "SENSITIVE_RESOURCE")
+                            throw new QuarkApiException("该迅雷分享涉及敏感资源，无法访问。");
+                        throw new QuarkApiException("迅雷分享已失效"
+                            + (string.IsNullOrEmpty(statusText) ? "。" : "：" + statusText));
+                    }
 
                     string pct = PanJson.AsString(PanJson.Get(res, "pass_code_token")) ?? "";
                     if (!string.IsNullOrEmpty(pct))
@@ -283,7 +336,7 @@ namespace GeZi.Providers.Xunlei
                     { "limit", "1" },
                     { "page_token", "" },
                     { XunleiConstants.DeviceIdParam, _deviceId },
-                    { XunleiConstants.ClientIdParam, XunleiConstants.ClientId },
+                    { XunleiConstants.ClientIdParam, ResolveClientId() },
                 };
 
                 object res = await GetJsonAsync(_apiBase + XunleiConstants.ShareRootPath, query, cancel)
@@ -306,6 +359,26 @@ namespace GeZi.Providers.Xunlei
                     {
                         Status = ShareProbeStatus.Unknown,
                         Reason = "需要提取码才能判断",
+                    };
+                }
+                if (!string.IsNullOrEmpty(status)
+                    && !string.Equals(status, "OK", StringComparison.OrdinalIgnoreCase))
+                {
+                    // 2027-01-01：迅雷失效分享仍可能 HTTP 200 + files 空数组，只有 share_status 非 OK 能区分；
+                    // 旧逻辑把这种响应当成空目录/有效，历史里失效链接不显示「已失效」或复检后标签消失。
+                    string statusText = PanJson.AsString(PanJson.Get(res, "share_status_text")) ?? "";
+                    if (status == "SENSITIVE_RESOURCE")
+                    {
+                        return new ShareProbeResult
+                        {
+                            Status = ShareProbeStatus.Invalid,
+                            Reason = "分享内容涉及敏感资源，无法访问",
+                        };
+                    }
+                    return new ShareProbeResult
+                    {
+                        Status = ShareProbeStatus.Invalid,
+                        Reason = string.IsNullOrEmpty(statusText) ? "链接已失效" : statusText,
                     };
                 }
 
@@ -364,7 +437,7 @@ namespace GeZi.Providers.Xunlei
                     { "limit", "1" },
                     { "page_token", "" },
                     { XunleiConstants.DeviceIdParam, _deviceId },
-                    { XunleiConstants.ClientIdParam, XunleiConstants.ClientId },
+                    { XunleiConstants.ClientIdParam, ResolveClientId() },
                 };
                 var res = await GetJsonAsync(_apiBase + XunleiConstants.ShareRootPath,
                     query, cancel).ConfigureAwait(false);
@@ -480,6 +553,7 @@ namespace GeZi.Providers.Xunlei
                     try
                     {
                         bool reused = false;
+                        bool ownFile = false;
                         string storedId = null;
                         string lookup = (f.Name ?? "") + "|" + (f.Size > 0 ? f.Size : 0);
                         if (!string.IsNullOrEmpty(f.Name) && existingByName.TryGetValue(lookup, out storedId))
@@ -501,18 +575,34 @@ namespace GeZi.Providers.Xunlei
                         }
                         if (string.IsNullOrEmpty(storedId))
                         {
-                            storedId = await RestoreShareFileAsync(shareRef, pct, f, tempFolderId,
-                                cancel).ConfigureAwait(false);
-                            if (!string.IsNullOrEmpty(storedId))
-                                trash.Add(storedId);
+                            try
+                            {
+                                storedId = await RestoreShareFileAsync(shareRef, pct, f, tempFolderId,
+                                    cancel).ConfigureAwait(false);
+                                if (!string.IsNullOrEmpty(storedId))
+                                    trash.Add(storedId);
+                            }
+                            catch (QuarkApiException rex) when (IsRestoreOwnError(rex))
+                            {
+                                // 迅雷不允许把自己的分享转存回自己的网盘；分享详情与自有盘详情
+                                // 的 file_id 相同，直接按原 fid 取直链即可，不产生转存副本。
+                                ownFile = true;
+                                Diag("[迅雷] 分享文件属于当前账号，跳过转存直接取直链：" + f.Name);
+                            }
                         }
-                        if (string.IsNullOrEmpty(storedId))
+                        if (!ownFile && string.IsNullOrEmpty(storedId))
                         {
                             lastErr = string.Format("「{0}」转存后未返回文件 ID", f.Name);
                             continue;
                         }
+                        string detailId = ownFile ? f.Fid : storedId;
+                        if (string.IsNullOrEmpty(detailId))
+                        {
+                            lastErr = string.Format("「{0}」取直链失败：文件 ID 为空", f.Name);
+                            continue;
+                        }
 
-                        var res = await FetchFileDetailAsync(storedId, cancel).ConfigureAwait(false);
+                        var res = await FetchFileDetailAsync(detailId, cancel).ConfigureAwait(false);
 
                         string url = ExtractDownloadUrl(res);
                         if (string.IsNullOrEmpty(url))
@@ -531,11 +621,12 @@ namespace GeZi.Providers.Xunlei
                             Sha1 = f.Sha1,
                             Sha256 = f.Sha256,
                             // 复用的副本不归本任务清理（可能还有别的任务在用）；ReusedStoredId 供上层写回 SavedFid。
-                            StoredId = reused ? null : storedId,
-                            StoredFileId = storedId,
-                            ReusedStoredId = reused ? storedId : null,
+                            // 自有分享没有转存副本，StoredId/StoredFileId 都留空，避免上层误删原文件。
+                            StoredId = (ownFile || reused) ? null : storedId,
+                            StoredFileId = ownFile ? null : storedId,
+                            ReusedStoredId = (!ownFile && reused) ? storedId : null,
                         });
-                        if (!reused)
+                        if (!ownFile && !reused)
                             handedOffIds.Add(storedId);
                     }
                     catch (OperationCanceledException)
@@ -609,7 +700,7 @@ namespace GeZi.Providers.Xunlei
                     { "limit", "100" },
                     { "page_token", "" },
                     { XunleiConstants.DeviceIdParam, _deviceId },
-                    { XunleiConstants.ClientIdParam, XunleiConstants.ClientId },
+                    { XunleiConstants.ClientIdParam, ResolveClientId() },
                 };
                 var res = await GetJsonAsync(_apiBase + XunleiConstants.FilesPath, query, cancel)
                     .ConfigureAwait(false);
@@ -848,6 +939,19 @@ namespace GeZi.Providers.Xunlei
             return links;
         }
 
+        /// <summary>迅雷拒绝「转存自己的文件」时的错误判据（HTTP 400 + file_restore_own / error_code 9）。</summary>
+        internal static bool IsRestoreOwnError(Exception ex)
+        {
+            var api = ex as QuarkApiException;
+            if (api == null)
+                return false;
+            string msg = api.Message ?? "";
+            if (msg.IndexOf("file_restore_own", StringComparison.OrdinalIgnoreCase) >= 0)
+                return true;
+            return msg.IndexOf("\"error_code\":9", StringComparison.Ordinal) >= 0
+                || msg.IndexOf("\"error_code\": 9", StringComparison.Ordinal) >= 0;
+        }
+
         /// <summary>从文件详情里挖出直链。优先 links["application/octet-stream"].url（原始文件/VIP 链），再回退 web_content_link（普通用户限速链）、medias[].link.url、download_url。</summary>
         internal static string ExtractDownloadUrl(object res)
         {
@@ -901,6 +1005,7 @@ namespace GeZi.Providers.Xunlei
                 return (false, "");
             }
             LoginState = PanLoginState.Unknown("正在校验登录态");
+            CaptchaDeferred = false;
             try
             {
                 var res = await GetJsonAsync(_apiBase + "/drive/v1/about",
@@ -947,6 +1052,14 @@ namespace GeZi.Providers.Xunlei
                 _lastError = "校验超时（网络慢或连不上 pan.xunlei.com），请稍后重试";
                 LoginState = PanLoginState.NetworkUnreachable(_lastError);
                 return (false, "");
+            }
+            catch (XunleiCaptchaDeferredException)
+            {
+                _lastError = "";
+                if (string.IsNullOrEmpty(_accountName))
+                    _accountName = "迅雷用户";
+                LoginState = PanLoginState.Ok(_accountName);
+                return (true, _accountName);
             }
             catch (Exception ex)
             {
@@ -995,6 +1108,7 @@ namespace GeZi.Providers.Xunlei
             var result = new List<QuarkFileEntry>();
             long offset = 0;
             string pageToken = "";
+            bool triedRenew = false;
             // 上限 200 页，防死循环。
             for (int page = 0; page < 200; page++)
             {
@@ -1018,6 +1132,24 @@ namespace GeZi.Providers.Xunlei
 
                 var files = PanJson.AsArray(PanJson.Get(res, "files"))
                             ?? PanJson.AsArray(PanJson.Get(res, "list"));
+                Diag("[迅雷] 列目录第 " + page + " 页：files=" + (files == null ? -1 : files.Length)
+                    + " next=" + (string.IsNullOrEmpty(PanJson.AsString(PanJson.Get(res, "next_page_token"))) ? "无" : "有")
+                    + " error=" + (PanJson.AsString(PanJson.Get(res, "error")) ?? "")
+                    + " desc=" + Truncate(PanJson.AsString(PanJson.Get(res, "error_description")) ?? "", 100));
+                // 2026-12-31：网页登录态过期时服务端会返回空列表而不是错误；先尝试刷新一次登录态，
+                // 刷新失败就明确报「登录已过期」，不再把空列表当成空目录显示成空白。
+                if (page == 0 && files != null && files.Length == 0 && !triedRenew
+                    && !IsAppToken() && !string.IsNullOrEmpty(_webRefreshToken))
+                {
+                    triedRenew = true;
+                    Diag("[迅雷] 根目录返回空列表，尝试刷新网页登录态");
+                    if (await TryRenewTokenAsync(cancel).ConfigureAwait(false))
+                    {
+                        page--;
+                        continue;
+                    }
+                    throw new QuarkApiException("迅雷登录已过期，请重新登录。");
+                }
                 if (files == null)
                 {
                     // 首页失败→真取不到（未登录/风控），报错非空列表
@@ -1055,6 +1187,7 @@ namespace GeZi.Providers.Xunlei
                 pageToken = "";
                 offset += files.Length;
             }
+            Diag("[迅雷] 列目录完成：" + result.Count + " 项");
             return result;
         }
 

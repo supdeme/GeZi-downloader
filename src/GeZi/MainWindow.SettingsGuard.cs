@@ -26,6 +26,20 @@ namespace GeZi
             }
         }
 
+        /// <summary>设置页预览拦截用：当前是否处于「有任务在跑」的忙碌态。</summary>
+        internal bool IsSettingsBusy()
+        {
+            return HasRunningTasks();
+        }
+
+        /// <summary>预览阶段拦截：控件状态还没变，只弹灵动岛提示并返回 true。</summary>
+        internal bool BlockSettingsInteraction()
+        {
+            if (!HasRunningTasks()) return false;
+            ShowIslandNotice(SettingsBusyHint);
+            return true;
+        }
+
         /// <summary>忙碌拦截：忙就弹灵动岛提示、返回 true（调用方立刻 return）。</summary>
         /// <param name="origin">触发拦截的控件。</param>
         private bool BlockSettingsWhenBusy(object origin)
@@ -43,7 +57,7 @@ namespace GeZi
         /// <summary>把被改动的控件回滚成配置里的真实值。</summary>
         private void RevertSettingControl(object origin)
         {
-            if (origin == null) return;
+            if (origin == null || _settingsPage == null || _settings == null) return;
 
             bool was = _applyingSettings;
             _applyingSettings = true;
@@ -68,12 +82,62 @@ namespace GeZi
                 {
                     _settingsPage.AutoCleanCheck.IsChecked = _settings.AutoClean;
                 }
+                else if (ReferenceEquals(origin, _settingsPage.StrictVerifyCheck))
+                {
+                    _settingsPage.StrictVerifyCheck.IsChecked = _settings.StrictVerify;
+                }
                 else if (ReferenceEquals(origin, _settingsPage.OutDirBox))
                 {
                     _settingsPage.OutDirBox.Text = _settings.OutDir;
                 }
-                // 其它 sender（「四家网盘分别设置」「浏览…」）在弹窗前就被拦，
-                // 界面状态根本没变，无需回滚。
+                else if (ReferenceEquals(origin, _settingsPage.MaxTotalSpeedBox))
+                {
+                    SyncMaxTotalSpeedBox();
+                }
+                else if (ReferenceEquals(origin, _settingsPage.SpeedStandardRadio)
+                    || ReferenceEquals(origin, _settingsPage.SpeedBoostRadio)
+                    || ReferenceEquals(origin, _settingsPage.SpeedOverloadRadio))
+                {
+                    SyncSpeedTierRadios();
+                }
+                else if (ReferenceEquals(origin, _settingsPage.MemBufAutoRadio)
+                    || ReferenceEquals(origin, _settingsPage.MemBuf64Radio)
+                    || ReferenceEquals(origin, _settingsPage.MemBuf128Radio)
+                    || ReferenceEquals(origin, _settingsPage.MemBuf256Radio)
+                    || ReferenceEquals(origin, _settingsPage.MemBuf512Radio))
+                {
+                    SyncMemoryBufferRadios();
+                }
+                else if (ReferenceEquals(origin, _settingsPage.ThemeLightRadio)
+                    || ReferenceEquals(origin, _settingsPage.ThemeDarkRadio)
+                    || ReferenceEquals(origin, _settingsPage.ThemeSystemRadio))
+                {
+                    SyncThemeRadios();
+                }
+                else if (ReferenceEquals(origin, _settingsPage.LinkPoolOffRadio)
+                    || ReferenceEquals(origin, _settingsPage.LinkPoolOnRadio))
+                {
+                    bool on = _settings.AltLinks >= 2;
+                    _settingsPage.LinkPoolOnRadio.IsChecked = on;
+                    _settingsPage.LinkPoolOffRadio.IsChecked = !on;
+                }
+                else if (ReferenceEquals(origin, _settingsPage.CloseActionBox))
+                {
+                    int idx = (int)_settings.OnCloseButton;
+                    if (idx < 0) idx = 0;
+                    if (idx > 2) idx = 2;
+                    _settingsPage.CloseActionBox.SelectedIndex = idx;
+                }
+                else if (ReferenceEquals(origin, _settingsPage.ClipboardAutoParseCheck))
+                {
+                    _settingsPage.ClipboardAutoParseCheck.IsChecked = _settings.ClipboardAutoParse;
+                }
+                else if (IsPanThreadRadio(origin))
+                {
+                    ClearPanThreadRadios();
+                }
+                // 其它 sender（「打开目录」「重新检测」「打开下载页」等只读动作）不改设置，
+                // 界面状态也没变，无需回滚。
             }
             // 回滚界面控件失败就跳过：设置值本身已在 _applyingSettings 保护下，界面残留由下次刷新纠正
             catch { }
@@ -81,6 +145,30 @@ namespace GeZi
             {
                 _applyingSettings = was;
             }
+        }
+
+        private bool IsPanThreadRadio(object origin)
+        {
+            return ReferenceEquals(origin, _settingsPage.PanThreadQuarkRadio)
+                || ReferenceEquals(origin, _settingsPage.PanThreadUcRadio)
+                || ReferenceEquals(origin, _settingsPage.PanThreadAliyunRadio)
+                || ReferenceEquals(origin, _settingsPage.PanThreadXunleiRadio)
+                || ReferenceEquals(origin, _settingsPage.PanThreadC139Radio)
+                || ReferenceEquals(origin, _settingsPage.PanThreadPan115Radio)
+                || ReferenceEquals(origin, _settingsPage.PanThreadTianyiRadio)
+                || ReferenceEquals(origin, _settingsPage.PanThreadPikPakRadio);
+        }
+
+        private void ClearPanThreadRadios()
+        {
+            _settingsPage.PanThreadQuarkRadio.IsChecked = false;
+            _settingsPage.PanThreadUcRadio.IsChecked = false;
+            _settingsPage.PanThreadAliyunRadio.IsChecked = false;
+            _settingsPage.PanThreadXunleiRadio.IsChecked = false;
+            _settingsPage.PanThreadC139Radio.IsChecked = false;
+            _settingsPage.PanThreadPan115Radio.IsChecked = false;
+            _settingsPage.PanThreadTianyiRadio.IsChecked = false;
+            _settingsPage.PanThreadPikPakRadio.IsChecked = false;
         }
 
 
@@ -114,20 +202,8 @@ namespace GeZi
         }
 
 
-        /// <summary>下载目录输入框（LostFocus / 回车）。</summary>
-        private void OnGuardedSettingKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
-        {
-            if (e.Key != System.Windows.Input.Key.Enter) return;
-            if (_applyingSettings) return;
-            if (BlockSettingsWhenBusy(sender)) return;
-            ApplySettings();
-            // 目录真变了 → 告诉用户这块盘是什么、落盘方式选了哪个
-            HintDiskMediaIfOutDirChanged();
-            e.Handled = true;
-        }
 
-
-        /// <summary>「转存清理」勾选框。</summary>
+        /// <summary>「转存清理」「严格校验」勾选框。</summary>
         internal void OnGuardedSettingClick(object sender, RoutedEventArgs e)
         {
             if (_applyingSettings) return;
@@ -144,13 +220,6 @@ namespace GeZi
             OnUseSystemProxyChanged(sender, e);
         }
 
-
-        /// <summary>下载目录输入框失焦：先按普通设置项应用，再补一次磁盘检测提示。</summary>
-        private void OnGuardedOutDirLostFocus(object sender, RoutedEventArgs e)
-        {
-            OnGuardedSettingChanged(sender, e);
-            HintDiskMediaIfOutDirChanged();
-        }
 
         /// <summary>「浏览…」按钮 —— 选完目录才会 ApplySettings，但开了对话框才发现不让改很气人。</summary>
         internal void OnGuardedBrowseOutDir(object sender, RoutedEventArgs e)

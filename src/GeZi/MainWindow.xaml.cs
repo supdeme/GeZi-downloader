@@ -1,4 +1,4 @@
-// GeZi —— 多网盘下载器 (Multi-cloud downloader)
+﻿// GeZi —— 多网盘下载器 (Multi-cloud downloader)
 
 using System;
 using System.Collections.Generic;
@@ -108,6 +108,17 @@ namespace GeZi
         private readonly NavSnapshot _shareNav = new NavSnapshot();
 
         private readonly NavSnapshot _driveNav = new NavSnapshot();
+
+        /// <summary>每家网盘各自记住的「我的网盘」目录（fid + 面包屑栈），切回来时恢复。</summary>
+        private sealed class DriveNavState
+        {
+            public string CurFid = "0";
+            public List<string> FidStack = new List<string>();
+            public List<string> PathList = new List<string>();
+            public string AccountTag;
+        }
+
+        private readonly Dictionary<PanKind, DriveNavState> _panNav = new Dictionary<PanKind, DriveNavState>();
 
 
         /// <summary>文件列表的筛选视图 + 当前筛选词（空 = 不筛选）。</summary>
@@ -240,18 +251,6 @@ namespace GeZi
         }
 
 
-        /// <summary>下载数据面是否走 OpenSSL 桥。</summary>
-        /// <remarks>
-        /// 2026-12-20：改成永远 false。实测（直连、完整头、POST 分享解析）SChannel 对
-        /// pan.quark.cn / pc-api.uc.cn 都能完成握手并拿到业务 JSON，原来「只有 UC 需要」
-        /// 的依据已经失效。保留方法是为了出问题时一行改回 true。
-        /// </remarks>
-        internal static bool DownloadUseOpenSslFor(PanKind kind)
-        {
-            return false;
-        }
-
-
         /// <summary>2026-11-04：拼「源文件指纹」，写进 .geziresume，用于识别 「同一目标路径换成了另一个源文件」。</summary>
         /// <param name="size">源文件字节数（网盘接口给的，0 表示未知）。</param>
         /// <param name="panKind">源文件所在网盘（PanKind 的整数值）。</param>
@@ -278,13 +277,6 @@ namespace GeZi
         private string OwnDownloadOrigin
         {
             get { return DownloadOriginFor(DownloadPanKind); }
-        }
-
-
-        /// <summary>下载数据面是否走 OpenSSL 桥。</summary>
-        private bool OwnDownloadUseOpenSsl
-        {
-            get { return DownloadUseOpenSslFor(DownloadPanKind); }
         }
 
 
@@ -483,35 +475,27 @@ namespace GeZi
 
             // 侧栏与内容区初始对齐。
             UpdateAccountCard(null, 0, 0);
-            // 2026-12-26：天翼服务端轮换 Cookie（Set-Cookie）后写回配置与账号库，否则旧 Cookie 很快作废。
-            GeZi.Providers.Tianyi.TianyiClient.CookieUpdated = cookie =>
+            // 2026-12-31：八网盘凭证轮换统一落盘——只写回「本次请求所用凭证所属的那一行」，
+            // 非当前账号续期不覆盖配置/主账号（借鉴 YunX cookieSink / updateTokens）。
+            GeZi.Providers.Quark.QuarkClient.CookieRotatedSink = (kind, oldCookie, newCookie) =>
             {
-                try
-                {
-                    if (_settings == null || string.IsNullOrEmpty(cookie))
-                        return;
-                    Dispatcher.BeginInvoke(new Action(() =>
-                    {
-                        try
-                        {
-                            if (string.Equals(_settings.TianyiCookie, cookie, StringComparison.Ordinal))
-                                return;
-                            _settings.TianyiCookie = cookie;
-                            SettingsStore.Save(_settings);
-                            AccountMirror.MirrorSecret(PanKind.Tianyi, PrimaryKeyOf(PanKind.Tianyi),
-                                GeZi.Core.Support.AccountIdentity.Fingerprint(cookie), cookie);
-                            LogDetail("天翼云盘 Cookie 已随服务端轮换更新并保存。");
-                        }
-                        catch (Exception ex)
-                        {
-                            LogDetail("天翼 Cookie 写回失败：" + ex.Message);
-                        }
-                    }));
-                }
-                catch
-                {
-                    // 回调只做落盘，失败不影响请求
-                }
+                try { PersistCookieRotation(kind, oldCookie, newCookie); }
+                catch (Exception ex) { LogDetail("夸克/UC Cookie 轮换写回失败：" + ex.Message); }
+            };
+            GeZi.Providers.Tianyi.TianyiClient.CookieUpdated = (oldCookie, newCookie) =>
+            {
+                try { PersistCookieRotation(PanKind.Tianyi, oldCookie, newCookie); }
+                catch (Exception ex) { LogDetail("天翼 Cookie 轮换写回失败：" + ex.Message); }
+            };
+            GeZi.Providers.Aliyun.AliyunClient.TokenRenewed = (oldRt, newRt) =>
+            {
+                try { PersistAliyunTokenRotation(oldRt, newRt); }
+                catch (Exception ex) { LogDetail("阿里令牌轮换写回失败：" + ex.Message); }
+            };
+            GeZi.Providers.PikPak.PikPakClient.TokenRenewed = (oldToken, newToken) =>
+            {
+                try { PersistPikPakTokenRotation(oldToken, newToken); }
+                catch (Exception ex) { LogDetail("PikPak 令牌轮换写回失败：" + ex.Message); }
             };
             // 2026-12-26：PikPak 请求网络异常时探测并提示（代理规则把 mypikpak 走了直连 / 代理未开）。
             AttachPikPakNetworkDiagnostics();
@@ -625,17 +609,10 @@ namespace GeZi
 
             _cleanupService = new StoredCleanupService(this);
 
-            // 2026-11-21：h2 默认值改配置。
-            GeZi.DownloadEngine.Models.H2Switch.ConfiguredDefault = _settings.UseH2;
-
             // 不依赖 UI，回调传日志。
             HistoryStore.LogSink = msg =>
             {
                 try { Log(msg); } catch { /* LogSink 是给 HistoryStore 这类无 UI 依赖的类回调用的，契约要求绝不抛；Log 走 EnqueueLog，链路自身已兜底。 */ }
-            };
-            AdvisorStore.LogSink = msg =>
-            {
-                try { Log(msg); } catch { /* 同上：AdvisorStore 的提示走 Log→EnqueueLog，自带 try/catch；丢一行界面日志不影响风控建议的采集。 */ }
             };
             FavoriteStore.LogSink = msg =>
             {
@@ -713,11 +690,16 @@ namespace GeZi
             if (!string.Equals(resolved, _settings.OutDir, StringComparison.OrdinalIgnoreCase))
             {
                 // 记原目录，可写即切回。
-                if (!string.IsNullOrEmpty(_settings.OutDir))
-                    _settings.OutDirFallbackFrom = _settings.OutDir;
+                string oldOutDir = _settings.OutDir;
+                string why = "";
+                if (!string.IsNullOrEmpty(oldOutDir))
+                    Util.IsWritable(oldOutDir, out why);
+                if (!string.IsNullOrEmpty(oldOutDir))
+                    _settings.OutDirFallbackFrom = oldOutDir;
                 _settings.OutDir = resolved;
                 SettingsStore.Save(_settings);
-                Log("下载目录不可写（可能是 Windows「受控文件夹访问」拦截），已临时改用: " + resolved
+                Log("下载目录不可写（" + (string.IsNullOrEmpty(why) ? "可能是 Windows「受控文件夹访问」拦截" : why)
+                    + "），已临时改用: " + resolved
                     + "（原目录已保留，恢复可写后下次启动会切回）");
             }
 
@@ -844,14 +826,14 @@ namespace GeZi
                 // 2026-12-26：最小化到任务栏时同样裁剪工作集。
                 StateChanged += (s2, e2) =>
                 {
-                    try { if (WindowState == WindowState.Minimized) TrimWorkingSet(); } catch { }
+                    try { if (WindowState == WindowState.Minimized) TrimWorkingSet(); } catch { /* 裁剪工作集失败不影响窗口状态 */ }
                 };
 
                 // 2026-12-26：启动解析 XAML 产生大量临时对象，空闲时回收一次。
                 Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,
                     new Action(() =>
                     {
-                        try { GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); } catch { }
+                        try { GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); } catch { /* 空闲回收失败不影响运行 */ }
                     }));
 
                 // 再点 exe 拉窗口的消息钩子、
@@ -1014,11 +996,14 @@ namespace GeZi
                     _panAccount.ActiveKind = pick;
                     Log("正在自动登录（" + ActivePanDisplayName + "）…");
                     // 期间勿挂「未登录」。
-                    UpdateAccountCard(string.IsNullOrEmpty(_settings.Who) ? null : _settings.Who, 0, 0);
+                    UpdateAccountCard(
+                        _settings.ActivePanKind == (int)pick && !string.IsNullOrEmpty(_settings.Who)
+                            ? _settings.Who : null,
+                        0, 0, pick);
                     LogDetail("正在校验登录态…");
                     // 续传前等它（EnsureClientForResumeAsync）。
                     _panAccount.StartupLoginTask = GeZi.Core.Support.LinkRoutePolicy.IsProviderKind(pick)
-                        ? ApplyProviderLoginAsync(pick, cred)
+                        ? ApplyProviderLoginAsync(pick, cred, startupFast: true)
                         : ApplyLoginAsync(cred, pick);
 
                     // 校验期置灰下载，完成解禁。
@@ -1339,7 +1324,7 @@ namespace GeZi
         }
 
 
-        // ---- 连接数按文件大小分配 ----
+        // ---- 连接数按网盘设置独立分配（实际活跃流自适应） ----
 
         /// <summary>总连接预算。见 。</summary>
         private const int DownloadConnBudget = GeZi.DownloadEngine.ThreadAllocator.DefaultBudget;
@@ -1361,7 +1346,7 @@ namespace GeZi
 
 
         /// <summary>上次 看到的「任务状态分布」轻量指纹。</summary>
-        private int _pendingLightSig = -1;
+        private long _pendingLightSig = -1;
 
 
         /// <summary>「取链抑制」深度：&gt;0 表示正在顺次取链入队，此时抑制 pending 落盘。</summary>
@@ -1391,7 +1376,10 @@ namespace GeZi
                 var candidates = new List<TaskItem>();
                 foreach (var t in _tasks)
                 {
-                    if (t == null || t.State != JobState.Failed || t.Job == null) continue;
+                    if (t == null || t.Job == null) continue;
+                    bool canContinue = t.State == JobState.Failed
+                        || (t.State == JobState.Paused && !string.IsNullOrEmpty(t.Error));
+                    if (!canContinue) continue;
                     if (t.FailedAtUtc == DateTime.MinValue) continue;
 
                     bool retryable = GeZi.Core.Support.RetryPolicy.IsRetryableFailure(t.Error);
@@ -1418,7 +1406,7 @@ namespace GeZi
 
                     LogDetail("[自动重试] " + t.Name + " 第 " + (rounds + 1) + "/"
                         + GeZi.Core.Support.AutoRetryPolicy.MaxRounds
-                        + " 次（" + (int)(now - t.FailedAtUtc).TotalSeconds + " 秒前失败："
+                        + " 次（" + (int)(now - t.FailedAtUtc).TotalSeconds + " 秒前未完成："
                         + (t.Error ?? "原因未知") + "）。进度会从断点继续。");
                     RetryFailedTask(t, manual: false);
                 }

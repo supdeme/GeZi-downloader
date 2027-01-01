@@ -50,6 +50,7 @@ namespace GeZi
 {
         /// <summary>「当前状态」卡里正在使用那家网盘的昵称与容量（只有当前那行显示容量）。</summary>
         private string _loginNick = "";
+        private PanKind _loginNickKind = PanKind.Quark;
 
         private long _loginUsed;
 
@@ -70,13 +71,16 @@ namespace GeZi
                 RefreshDrivePanTabs();
             }
             // 🚨延后 2.5 秒再验。
-            if (!_panAccount.PanLiveDone && !_panAccount.PanLiveValidating)
+            if (!_panAccount.PanLiveDone && !_panAccount.PanLiveValidating && !_panAccount.PanLiveScheduled)
             {
+                _panAccount.PanLiveScheduled = true;
                 Dispatcher.BeginInvoke(new Action(async () =>
                 {
                     // 2026-12-06：2.5 秒→300ms；四家并发后高峰已无。
-                    try { await Task.Delay(300); } catch { /* Task.Delay 没有取消令牌，正常不会抛；即便被取消，下一行 ValidatePanSessionsAsync 仍会执行，_panAccount.PanLiveValidating 守卫保证不会重复校验。 */ }
-                    ValidatePanSessionsAsync();
+                    try { await Task.Delay(300); } catch { /* Task.Delay 没有取消令牌，正常不会抛；即便被取消，下一行仍会按守卫决定是否校验。 */ }
+                    _panAccount.PanLiveScheduled = false;
+                    if (!_panAccount.PanLiveDone && !_panAccount.PanLiveValidating)
+                        ValidatePanSessionsAsync();
                 }));
             }
 
@@ -99,7 +103,7 @@ namespace GeZi
                     }
                     if (hasPending)
                     {
-                        LogDetail("存在未完成任务，跳过启动清扫（保留网盘中转副本以便续传复用）");
+                        LogDetail("登录态刷新：存在未完成任务，暂不清理网盘中转副本（保留以便续传复用）");
                         return;
                     }
                     await SweepStaleStoredAsync();
@@ -108,14 +112,16 @@ namespace GeZi
                     // 139/天翼/PikPak/115 旧版根目录 GeZi临时转存_<guid>：统一迁到 GeZi 后清掉遗留。
                     await SweepLegacyTempFoldersAsync();
                 }));
-            _loginNick = nick ?? "";
+            // 显式网盘；缺省 ActiveKind。
+            PanKind slot = kind.HasValue ? kind.Value : _panAccount.ActiveKind;
+            string cleanNick = nick ?? "";
+            if (!string.IsNullOrEmpty(cleanNick) && AccountStore.IsNickFromOtherPan(slot, cleanNick))
+                cleanNick = "";
+            _loginNick = cleanNick;
+            _loginNickKind = slot;
             // 🚨昵称须记到本家槽位。
-            if (!string.IsNullOrEmpty(nick) && IsLoggedInAny)
-            {
-                // 显式网盘；缺省 ActiveKind。
-                PanKind slot = kind.HasValue ? kind.Value : _panAccount.ActiveKind;
-                _panAccount.PanNick[slot] = nick;
-            }
+            if (!string.IsNullOrEmpty(cleanNick) && IsLoggedInAny)
+                _panAccount.PanNick[slot] = cleanNick;
             _loginUsed = used;
             _loginTotal = total;
             // 🚨2026-12-20：登录/登出/删号后必须**立刻**变状态。
@@ -250,9 +256,8 @@ namespace GeZi
                 {
                     Width = 1,
                     Margin = new Thickness(12, 6, 12, 6),
-                    Background = (Brush)(TryFindResource("BorderBrushSoft")
-                        ?? new SolidColorBrush(Color.FromRgb(0xEE, 0xEE, 0xF0))),
                 };
+                divider.SetResourceReference(Border.BackgroundProperty, "BorderBrushSoft");
                 Grid.SetColumn(divider, 1);
                 Grid.SetRow(divider, 0);
                 Grid.SetRowSpan(divider, 4);
@@ -443,13 +448,16 @@ namespace GeZi
                 if (!ShareMode)
                 {
                     ResetNav();
-                    await LoadDirAsync("0");
+                    await LoadDirAsync(_curFid);
                 }
                 return;
             }
 
             // 🚨2026-10-25「疯狂切误报未登录」：
             int seq = ++_panSwitchSeq;
+            // 2027-01-01：切走前记住当前网盘目录；切换一开始就作废上一家仍在途的目录请求。
+            RememberDriveNav();
+            InvalidateDirLoad();
 
             // 此次重建滑块须滑过去（PlaceDrivePanThumb）。
             _panThumbAnimate = true;
@@ -483,7 +491,7 @@ namespace GeZi
                 if (seq == _panSwitchSeq)
                     RefreshDrivePanTabs();
                 LogDetail("切换网盘等待超时（上一个切换仍在进行），已放弃本次点击");
-                ShowIslandNotice("上一个网盘还在切换中，请稍候再试");
+                ShowIslandNotice("网盘切换中，请稍后再试");
                 return;
             }
 
@@ -506,8 +514,12 @@ namespace GeZi
                 // 🚨2026-12-06：无条件恢复本按钮。
                 if (btn != null)
                     btn.IsEnabled = true;
-                if (seq == _panSwitchSeq)
+                // 成功时等 ResetNav 清掉旧列表后再刷新页签，避免新页签下闪出上一家文件。
+                if (seq == _panSwitchSeq && !ok)
+                {
                     RefreshDrivePanTabs();
+                    UpdateEmptyStates();
+                }
             }
 
             // 被后续点击取代：作废，勿弹未登录。
@@ -523,7 +535,13 @@ namespace GeZi
                 if (!ShareMode)
                 {
                     ResetNav();
-                    await LoadDirAsync("0");
+                    RestoreDriveNav(kind);
+                    RefreshDrivePanTabs();
+                    await LoadDirAsync(_curFid);
+                }
+                else
+                {
+                    RefreshDrivePanTabs();
                 }
                 _ = RefreshCapacityAsync();
 
@@ -541,6 +559,44 @@ namespace GeZi
                 "还没有登录 " + PanUrlParser.DisplayNameOf(kind) + " 账号。\n\n"
                 + "请到「登录」页点该网盘的卡片登录，登录成功后这里就能直接切过来。",
                 "还没登录", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+
+        /// <summary>当前网盘凭证失效时，按「实测通过 → 已缓存 → 有凭证」顺序找一家还能用的网盘切过去。</summary>
+        private async Task<bool> TrySwitchToSignedInPanAsync()
+        {
+            var order = new[]
+            {
+                PanKind.Quark, PanKind.Uc, PanKind.Aliyun, PanKind.Xunlei,
+                PanKind.C139, PanKind.Pan115, PanKind.Tianyi, PanKind.PikPak,
+            };
+            for (int pass = 0; pass < 3; pass++)
+            {
+                foreach (var kind in order)
+                {
+                    if (kind == _panAccount.ActiveKind)
+                        continue;
+                    if (_panAccount.PanNeedRenew.Contains(kind))
+                        continue;
+                    bool live;
+                    if (_panAccount.PanLive.TryGetValue(kind, out live) && !live)
+                        continue;
+                    bool candidate = pass == 0 ? PanIsLive(kind)
+                        : pass == 1 ? PanSignedIn(kind)
+                        : PanUsable(kind);
+                    if (!candidate)
+                        continue;
+                    try
+                    {
+                        if (await SwitchToPanAsync(kind))
+                            return true;
+                    }
+                    catch (Exception ex)
+                    {
+                        LogDetail("自动切换 " + PanUrlParser.DisplayNameOf(kind) + " 失败：" + ex.Message);
+                    }
+                }
+            }
+            return false;
         }
 
         /// <summary>把当前账号切到指定网盘（优先用该网盘最近保存的账号，其次用配置里的凭证）。</summary>
@@ -575,9 +631,9 @@ namespace GeZi
             if (acc != null)
             {
                 if (LinkRoutePolicy.IsProviderKind(kind))
-                    await ApplyProviderLoginAsync(kind, acc.Cookie, deferBrowse: true);
+                    await ApplyProviderLoginAsync(kind, acc.Cookie, deferBrowse: true, keepPanNav: true);
                 else
-                    await ApplyLoginAsync(acc.Cookie, kind, deferBrowse: true);
+                    await ApplyLoginAsync(acc.Cookie, kind, deferBrowse: true, keepPanNav: true);
                 if (IsLoggedInAny && _panAccount.ActiveKind == kind)
                     return true;
             }
@@ -619,9 +675,9 @@ namespace GeZi
                 return false;
 
             if (LinkRoutePolicy.IsProviderKind(kind))
-                await ApplyProviderLoginAsync(kind, cred, deferBrowse: true);
+                await ApplyProviderLoginAsync(kind, cred, deferBrowse: true, keepPanNav: true);
             else
-                await ApplyLoginAsync(cred, kind, deferBrowse: true);
+                await ApplyLoginAsync(cred, kind, deferBrowse: true, keepPanNav: true);
             return IsLoggedInAny && _panAccount.ActiveKind == kind;
         }
 
@@ -655,13 +711,39 @@ namespace GeZi
                     }
                     break;
                 case PanKind.Xunlei:
-                    // xlrec:/xlrt: 是打包记录/刷新令牌，不能直接当 pan_token 写。
-                    if (!cred.StartsWith("xlrec:", StringComparison.Ordinal)
-                        && !cred.StartsWith("xlrt:", StringComparison.Ordinal)
-                        && !string.Equals(_settings.XunleiPanToken, cred, StringComparison.Ordinal))
                     {
-                        _settings.XunleiPanToken = cred;
-                        changed = true;
+                        string at, rt, sub, dev, cap, appRt;
+                        if (XunleiProtocol.TryParseRecord(cred, out at, out rt, out sub, out dev, out cap, out appRt))
+                        {
+                            if (!string.IsNullOrEmpty(at) && !string.Equals(_settings.XunleiPanToken, at, StringComparison.Ordinal))
+                            { _settings.XunleiPanToken = at; changed = true; }
+                            if (!string.IsNullOrEmpty(rt) && !string.Equals(_settings.XunleiWebRefreshToken, rt, StringComparison.Ordinal))
+                            { _settings.XunleiWebRefreshToken = rt; changed = true; }
+                            if (!string.IsNullOrEmpty(appRt) && !string.Equals(_settings.XunleiRefreshToken, appRt, StringComparison.Ordinal))
+                            { _settings.XunleiRefreshToken = appRt; changed = true; }
+                            if (!string.IsNullOrEmpty(sub) && !string.Equals(_settings.XunleiWebSub, sub, StringComparison.Ordinal))
+                            { _settings.XunleiWebSub = sub; changed = true; }
+                            if (!string.IsNullOrEmpty(dev) && !string.Equals(_settings.XunleiWebDeviceId, dev, StringComparison.Ordinal))
+                            { _settings.XunleiWebDeviceId = dev; changed = true; }
+                            if (!string.IsNullOrEmpty(cap) && !string.Equals(_settings.XunleiCaptchaToken, cap, StringComparison.Ordinal))
+                            { _settings.XunleiCaptchaToken = cap; changed = true; }
+                        }
+                        else if (cred.StartsWith("xlrt:", StringComparison.Ordinal))
+                        {
+                            string xlrt = cred.Substring(5);
+                            if (!string.IsNullOrEmpty(xlrt))
+                            {
+                                if (string.Equals(xlrt, _settings.XunleiWebRefreshToken, StringComparison.Ordinal))
+                                { /* 已是当前网页 refresh_token */ }
+                                else if (!string.Equals(_settings.XunleiRefreshToken, xlrt, StringComparison.Ordinal))
+                                { _settings.XunleiRefreshToken = xlrt; changed = true; }
+                            }
+                        }
+                        else if (!string.Equals(_settings.XunleiPanToken, cred, StringComparison.Ordinal))
+                        {
+                            _settings.XunleiPanToken = cred;
+                            changed = true;
+                        }
                     }
                     break;
                 case PanKind.C139:
@@ -736,7 +818,7 @@ namespace GeZi
                     _panAccount.LoginExpired = false;
                 }
 
-                InvalidateAccountCaches();
+                InvalidateAccountCaches(keepPanNav: true);
                 UpdateAccountCard(PanAccountName(kind), 0, 0, kind);
                 LogDetail("已切换到 " + PanUrlParser.DisplayNameOf(kind) + "（凭证直接激活，不等校验）");
                 RememberBrowsePan(kind);
@@ -744,7 +826,7 @@ namespace GeZi
                 if (!ShareMode && !deferBrowse)
                 {
                     ResetNav();
-                    await LoadDirAsync("0");
+                    await LoadDirAsync(_curFid);
                 }
 
                 // 校验后台：失败仅提示，不阻塞。
@@ -767,17 +849,23 @@ namespace GeZi
                 var provider = _panAccount.OwnProvider;
                 bool ok;
                 string nick = "";
+                string avatar = "";
+                string accountKey = "";
                 if (client != null && _panAccount.ActiveKind == kind)
                 {
                     var r = await client.ValidateAsync();
                     ok = r.Item1;
                     nick = r.Item2;
+                    avatar = client.AvatarUrl ?? "";
+                    accountKey = client.AccountSig ?? "";
                 }
                 else if (provider != null && _panAccount.ActiveKind == kind)
                 {
                     var r = await provider.ValidateAsync();
                     ok = r.Item1;
                     nick = r.Item2;
+                    avatar = provider.AvatarUrl ?? "";
+                    accountKey = provider.AccountId ?? "";
                 }
                 else
                 {
@@ -790,9 +878,23 @@ namespace GeZi
                         ShowLoginExpired(PanUrlParser.DisplayNameOf(kind) + " 凭证可能已过期")));
                     return;
                 }
+                if (AccountStore.IsNickFromOtherPan(kind, nick))
+                    nick = "";
                 if (!string.IsNullOrEmpty(nick))
                 {
                     _panAccount.PanNick[kind] = nick;
+                    _panAccount.PanAvatar[kind] = avatar ?? "";
+                    _panAccount.PanAccountKey[kind] = accountKey ?? "";
+                    try
+                    {
+                        if (!string.Equals(nick, FallbackNick, StringComparison.Ordinal)
+                            && !string.Equals(nick, "UC网盘用户", StringComparison.Ordinal))
+                            AccountStore.UpdateNickByCookie((int)kind, PanCredentialFor(kind), nick, avatar);
+                    }
+                    catch
+                    {
+                        // 昵称/头像写回失败不影响切换后的校验结论。
+                    }
                     _ = Dispatcher.BeginInvoke(new Action(() =>
                     {
                         try { RefreshPanCards(); } catch { /* 卡片刷新是派生显示，失败不影响校验结论 */ }
@@ -822,8 +924,9 @@ namespace GeZi
             // 🚨昵称按网盘各取，勿用 _loginNick。
             string nick = PanLiveNick(kind);
             if (string.IsNullOrEmpty(nick) && acc != null)
-                nick = acc.DisplayName;
-            if (string.IsNullOrEmpty(nick) && active)
+                nick = PanAccountName(kind);
+            if (string.IsNullOrEmpty(nick) && active && _loginNickKind == kind
+                && _settings.ActivePanKind == (int)kind)
                 nick = _loginNick;
             // ⚠️勿只看档案：凭证在配置。
             bool hasCred = acc != null || HasPanCredential(kind);
@@ -853,15 +956,15 @@ namespace GeZi
                 Orientation = Orientation.Horizontal,
                 VerticalAlignment = VerticalAlignment.Center,
             };
-            line1.Children.Add(new TextBlock
+            var nameText = new TextBlock
             {
                 Text = PanUrlParser.DisplayNameOf(kind),
                 FontSize = 13,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = (Brush)(TryFindResource("TextPrimaryBrush")
-                    ?? new SolidColorBrush(Color.FromRgb(0x1C, 0x1C, 0x1C))),
                 VerticalAlignment = VerticalAlignment.Center,
-            });
+            };
+            nameText.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
+            line1.Children.Add(nameText);
 
             string pillText;
             string pillColorKey;
@@ -903,6 +1006,13 @@ namespace GeZi
             }
             var pillFg = (Brush)(TryFindResource(pillColorKey)
                 ?? new SolidColorBrush(Color.FromRgb(0x88, 0x88, 0x88)));
+            var pillTextBlock = new TextBlock
+            {
+                Text = pillText,
+                FontSize = 10,
+                FontWeight = FontWeights.SemiBold,
+            };
+            pillTextBlock.SetResourceReference(TextBlock.ForegroundProperty, pillColorKey);
             line1.Children.Add(new Border
             {
                 Background = WithAlpha(pillFg, 0x1F),
@@ -910,13 +1020,7 @@ namespace GeZi
                 Padding = new Thickness(6, 1, 6, 2),
                 Margin = new Thickness(7, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock
-                {
-                    Text = pillText,
-                    FontSize = 10,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = pillFg,
-                },
+                Child = pillTextBlock,
             });
 
             var texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
@@ -965,15 +1069,15 @@ namespace GeZi
             }
             if (!string.IsNullOrEmpty(sub))
             {
-                texts.Children.Add(new TextBlock
+                var subText = new TextBlock
                 {
                     Text = sub,
                     FontSize = 11,
                     Margin = new Thickness(0, 3, 0, 0),
-                    Foreground = (Brush)(TryFindResource("TextSecondaryBrush")
-                        ?? new SolidColorBrush(Color.FromRgb(0x66, 0x66, 0x66))),
                     TextTrimming = TextTrimming.CharacterEllipsis,
-                });
+                };
+                subText.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+                texts.Children.Add(subText);
             }
             Grid.SetColumn(texts, 1);
             grid.Children.Add(texts);
@@ -1022,17 +1126,17 @@ namespace GeZi
                     var trashIcon = TryFindResource("IconTrash") as Geometry;
                     if (trashIcon != null)
                     {
-                        cleanBtn.Content = new System.Windows.Shapes.Path
+                        var trashPath = new ShapePath
                         {
                             Data = trashIcon,
                             Stretch = Stretch.Uniform,
                             Width = 12,
                             Height = 12,
-                            Stroke = (Brush)(TryFindResource("TextSecondaryBrush")
-                                ?? new SolidColorBrush(Color.FromRgb(0x88, 0x88, 0x88))),
                             StrokeThickness = 1.4,
                             Fill = Brushes.Transparent,
                         };
+                        trashPath.SetResourceReference(ShapePath.StrokeProperty, "TextSecondaryBrush");
+                        cleanBtn.Content = trashPath;
                     }
                     else
                     {
@@ -1064,16 +1168,16 @@ namespace GeZi
                 grid.Children.Add(actions);
             }
 
-            return new Border
+            var rowBorder = new Border
             {
                 // 🎨2026-11-01（更简约）：
                 Background = Brushes.Transparent,
-                BorderBrush = (Brush)(TryFindResource("BorderBrushSoft")
-                    ?? new SolidColorBrush(Color.FromRgb(0xEE, 0xEE, 0xF0))),
                 BorderThickness = new Thickness(0, 0, 0, isLast ? 0 : 1),
                 Padding = new Thickness(2, 9, 14, 9),
                 Child = grid,
             };
+            rowBorder.SetResourceReference(Border.BorderBrushProperty, "BorderBrushSoft");
+            return rowBorder;
         }
 
     }

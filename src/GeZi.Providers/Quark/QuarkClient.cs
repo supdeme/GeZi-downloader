@@ -183,6 +183,7 @@ namespace GeZi.Providers.Quark
             if (json != null)
                 headers["Content-Type"] = "application/json;charset=UTF-8";
 
+            string cookieBefore = CookieStr;
             OpenSslTls.Response resp;
             try
             {
@@ -214,6 +215,8 @@ namespace GeZi.Providers.Quark
                     continue;
                 _session.SetCookie(c.Key, c.Value);
             }
+            if (!string.Equals(cookieBefore, CookieStr, StringComparison.Ordinal))
+                RaiseCookieChanged(cookieBefore);
 
             try
             {
@@ -271,6 +274,7 @@ namespace GeZi.Providers.Quark
                             token).ConfigureAwait(false);
 
                     // 会话层负责：补全标准浏览器请求头、节流、对 5xx/408/429 指数退避重试
+                    string cookieBefore = CookieStr;
                     using (var resp = await _session.SendWithRetryAsync(() =>
                     {
                         var req = new HttpRequestMessage(method, url);
@@ -285,6 +289,8 @@ namespace GeZi.Providers.Quark
                     }, 3, token).ConfigureAwait(false))
                     {
                         string raw = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                        if (!string.Equals(cookieBefore, CookieStr, StringComparison.Ordinal))
+                            RaiseCookieChanged(cookieBefore);
                         try
                         {
                             return Deserialize(raw);
@@ -383,11 +389,15 @@ namespace GeZi.Providers.Quark
             if (string.IsNullOrEmpty(msg))
                 return false;
             string m = msg.ToLowerInvariant();
-            return msg.Contains("容量")
-                || m.Contains("capacity")
-                || m.Contains("storage is full")
-                || m.Contains("not enough space")
-                || m.Contains("space limit");
+            return msg.Contains("容量") || msg.Contains("空间不足") || msg.Contains("空间已满")
+                || msg.Contains("超出容量") || msg.Contains("超出空间")
+                || m.Contains("capacity") || m.Contains("storage full")
+                || m.Contains("storage is full") || m.Contains("not enough space")
+                || m.Contains("space limit") || m.Contains("no space")
+                || m.Contains("insufficient storage") || m.Contains("insufficient space")
+                || m.Contains("insufficient quota") || m.Contains("insufficient capacity")
+                || m.Contains("quota")
+                || m.Contains("disk full");
         }
 
         /// <summary>夸克转存相关的容量不足业务码。</summary>
@@ -414,6 +424,12 @@ namespace GeZi.Providers.Quark
         public void SetAvatarUrl(string url)
         {
             if (!string.IsNullOrEmpty(url)) AvatarUrl = url;
+        }
+
+        /// <summary>登录窗已校验过时，把账号稳定标识带进客户端（账号列表高亮/建档用）。</summary>
+        public void SetAccountSig(string sig)
+        {
+            if (!string.IsNullOrEmpty(sig)) _accountSig = sig;
         }
 
         /// <summary>从 account/info 的返回里挑头像地址。</summary>

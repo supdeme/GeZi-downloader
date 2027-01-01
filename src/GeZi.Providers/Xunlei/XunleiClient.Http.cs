@@ -1,4 +1,4 @@
-// GeZi —— 多网盘下载器 (Multi-cloud downloader)
+﻿// GeZi —— 多网盘下载器 (Multi-cloud downloader)
 
 // XunleiClient partial（拆分自 XunleiClient.cs）：HTTP 发送、验证码、令牌续期与 JSON 解析辅助
 
@@ -75,36 +75,54 @@ namespace GeZi.Providers.Xunlei
                 return false;
             try
             {
-                using (var svc = new XunleiLoginService(_deviceId))
+                string oldPan = _panToken ?? "";
+                var outcome = await XunleiTokenRenewer.RenewAsync(new XunleiRefreshRequest
                 {
-                    XunleiLoginResult r = null;
-                    bool fromWeb = false;
-                    if (!string.IsNullOrEmpty(_refreshToken))
-                        r = await svc.RefreshAsync(_refreshToken, cancel).ConfigureAwait(false);
-                    if ((r == null || !r.Ok) && !string.IsNullOrEmpty(_webRefreshToken))
-                    {
-                        r = await svc.RefreshWebAsync(_webRefreshToken, _deviceId, cancel)
-                            .ConfigureAwait(false);
-                        fromWeb = true;
-                    }
-                    if (r == null || !r.Ok || string.IsNullOrEmpty(r.AccessToken))
-                        return false;
-
-                    _panToken = r.AccessToken;
-                    if (!string.IsNullOrEmpty(svc.DeviceId))
-                        _deviceId = svc.DeviceId;
-                    var cb = TokenRenewed;
-                    if (cb != null)
-                    {
-                        try { cb(r.AccessToken, r.RefreshToken ?? "", fromWeb); }
-                        catch
-                        {
-                            // 宿主落盘失败不该让已经换到的新 token 作废，本次请求继续用。
-                        }
-                    }
-                    Diag("[迅雷] 请求遇 401，已用 refresh_token 自动续期");
-                    return true;
+                    PanToken = oldPan,
+                    AppRefreshToken = _refreshToken ?? "",
+                    WebRefreshToken = _webRefreshToken ?? "",
+                    AppDeviceId = XunleiProtocol.IsIdentifier(_appDeviceId)
+                        ? _appDeviceId
+                        : (XunleiProtocol.IsIdentifier(_deviceId) ? _deviceId : XunleiProtocol.NewIdentifier()),
+                    WebDeviceId = _deviceId ?? "",
+                    AuthBase = _authBase,
+                }, cancel).ConfigureAwait(false);
+                if (outcome == null || !outcome.Ok || string.IsNullOrEmpty(outcome.AccessToken))
+                {
+                    Diag("[迅雷] 自动续期失败：" + (outcome == null ? "无结果" : outcome.Error));
+                    return false;
                 }
+
+                LastRenewedOldPanToken = oldPan;
+                _panToken = outcome.AccessToken;
+                if (outcome.FromWeb)
+                {
+                    if (!string.IsNullOrEmpty(outcome.RefreshToken))
+                        _webRefreshToken = outcome.RefreshToken;
+                }
+                else
+                {
+                    if (!string.IsNullOrEmpty(outcome.RefreshToken))
+                        _refreshToken = outcome.RefreshToken;
+                    if (XunleiProtocol.IsIdentifier(outcome.DeviceId))
+                        _appDeviceId = outcome.DeviceId;
+                }
+                // 新令牌的 aud/sub 可能变化，清掉缓存让后续请求重新解析。
+                _clientId = "";
+                _userId = "";
+
+                var cb = TokenRenewed;
+                if (cb != null)
+                {
+                    try { cb(outcome.AccessToken, outcome.RefreshToken ?? "", outcome.FromWeb); }
+                    catch
+                    {
+                        // 宿主落盘失败不该让已经换到的新 token 作废，本次请求继续用。
+                    }
+                }
+                Diag("[迅雷] 请求遇 401，已用 refresh_token 自动续期（"
+                    + (outcome.FromWeb ? "网页" : "账号") + "）");
+                return true;
             }
             catch (OperationCanceledException)
             {
@@ -120,25 +138,28 @@ namespace GeZi.Providers.Xunlei
         private async Task<object> SendWithCaptchaAsync(string url, Dictionary<string, string> query,
             HttpMethod method, string jsonBody, CancellationToken cancel, bool allowTokenRenew = true)
         {
-            // 2026-11-15 修：query 的 device_id 是构造时副本，换 _deviceId 不更新
-            // ⇒ header 新、query 旧→device not match；每次换号须同改 query。
-            SyncDeviceIdInQuery(query, _deviceId);
-
-            // 设备号空⇒首撞 "device_id is empty"（非 captcha_required，
-            // 进不了换盾流程）⇒先取 captcha 并带回设备号。
-            if (string.IsNullOrEmpty(_deviceId) && CaptchaRefresher != null)
+            // 2026-12-31：App token 用账号登录设备号；网页 token 保留网页设备号（wdi10.<64hex>），
+            // 与网页路线签发的 captcha 保持同一台设备。
+            bool appToken = IsAppToken();
+            if (appToken && XunleiProtocol.IsIdentifier(_appDeviceId))
             {
-                try
-                {
-                    var got0 = await CaptchaRefresher(ResolveClientId()).ConfigureAwait(false);
-                    if (!string.IsNullOrEmpty(got0.deviceId))
-                        _deviceId = got0.deviceId;
-                    if (!string.IsNullOrEmpty(got0.captcha))
-                        _captchaToken = got0.captcha;
-                }
-                catch { /* 预取设备号 / 验证码失败就按空值继续：第一发会以服务端的 device_id 错误失败，进不了换盾流程。 */ }
-                SyncDeviceIdInQuery(query, _deviceId);
+                _deviceId = _appDeviceId;
             }
+            else if (string.IsNullOrEmpty(_deviceId))
+            {
+                if (XunleiProtocol.IsIdentifier(_appDeviceId))
+                {
+                    _deviceId = _appDeviceId;
+                }
+                else
+                {
+                    _deviceId = XunleiProtocol.NewIdentifier();
+                    _appDeviceId = _deviceId;
+                }
+            }
+            // 2026-11-15 修：query 的 device_id/client_id 是构造时副本，换号须同改 query。
+            SyncDeviceIdInQuery(query, _deviceId);
+            SyncClientIdInQuery(query, ResolveClientId());
 
             string full = BuildUrl(url, query);
 
@@ -167,60 +188,72 @@ namespace GeZi.Providers.Xunlei
                 + " clientId=" + Mask(ResolveClientId())
                 + " deviceId=" + Mask(_deviceId));
 
-            // 首选网页：仅网页 captcha 认网页 pan_token。
-            // 须同换网页 deviceid（wdi10.<64hex>），否则 device not match。
+            if (DeferCaptcha)
+            {
+                CaptchaDeferred = true;
+                Diag("[迅雷] 启动校验遇到验证码，先按登录有效处理（验证码延后）");
+                throw new XunleiCaptchaDeferredException();
+            }
+
             string action = method.Method + ":" + UrlPathOf(url);
             string fresh = null;
             string altDeviceId = null;
+            string webError = null;
 
-            // captcha 按 client_id 分体系：网页 token 认网页 captcha，App token 认 App。
-            // 先走同体系，失败再试另一条；顺序反则「登录成功列不了目录」。
-            bool appToken = IsAppToken();
-
+            // 2026-12-31：验证码必须与 pan_token 同一套 OAuth 客户端：
+            // App token 用纯 HTTP App captcha（YunX 同款）；网页 token 用网页路线（WebView2 取 localStorage 的 captcha）。
+            // 网页 token 配 App captcha 会被服务端判 client_id not match，所以网页路线失败时不再回退 App captcha。
             if (appToken)
-                fresh = await InitCaptchaAsync(action, cancel).ConfigureAwait(false);
-
-            if (string.IsNullOrEmpty(fresh) && CaptchaRefresher != null)
             {
+                fresh = await InitCaptchaAsync(action, cancel).ConfigureAwait(false);
+            }
+            else if (CaptchaRefresher != null)
+            {
+                // 旧 captcha 被服务端拒绝时先清掉取码器缓存，避免 120 秒内反复拿同一枚过期盾。
+                if (!string.IsNullOrEmpty(_captchaToken))
+                {
+                    try { var invalidated = CaptchaInvalidated; if (invalidated != null) invalidated(); }
+                    catch { /* 清缓存失败不影响下面重新取码。 */ }
+                }
                 try
                 {
-                    // 须传 token 自声明的 client_id（aud）：localStorage 键 captcha_<clientId>，
-                    // 写死默认值在 aud 不同时读不到 captcha。
-                    var got = await CaptchaRefresher(ResolveClientId()).ConfigureAwait(false);
-                    if (got.captcha != null && got.captcha.Length > 0)
-                    {
-                        fresh = got.captcha;
-                        if (!string.IsNullOrEmpty(got.deviceId))
-                        {
-                            _deviceId = got.deviceId;
-                            // query 副本须同换，否则与 header 冲突。
-                            SyncDeviceIdInQuery(query, _deviceId);
-                            full = BuildUrl(url, query);
-                        }
-                        altDeviceId = string.IsNullOrEmpty(got.altDeviceId) ? null : got.altDeviceId;
-                    }
+                    var got = await FetchWebCaptchaAsync(query, cancel).ConfigureAwait(false);
+                    fresh = got.captcha;
+                    altDeviceId = got.altDeviceId;
+                    if (!string.IsNullOrEmpty(fresh)) full = BuildUrl(url, query);
                 }
-                catch { /* 网页路线刷新验证码失败就继续用旧值：下面 fresh 为空会退回 InitCaptcha 并带出失败原因。 */ }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    webError = ex.GetType().Name + " " + ex.Message;
+                }
             }
-
-            // 另一体系兜底（网页 captcha 取不到时）
-            if (string.IsNullOrEmpty(fresh) && !appToken)
-                fresh = await InitCaptchaAsync(action, cancel).ConfigureAwait(false);
 
             if (string.IsNullOrEmpty(fresh))
             {
-                // 须带「为何申请不到」：旧仅报「自动申请失败」，
-                // 用户看不出未登录/风控/网络。
-                string why = string.IsNullOrEmpty(_lastCaptchaError) ? "" : "（" + _lastCaptchaError + "）";
-                Diag("[迅雷] captcha 刷新失败：" + (_lastCaptchaError ?? "") + "；clientId=" + Mask(ResolveClientId()));
-                throw new QuarkApiException("迅雷云盘要求验证码，但自动申请 captcha_token 失败"
-                    + why + "：" + Truncate(first.ErrorText, 200));
+                string why = appToken
+                    ? (string.IsNullOrEmpty(_lastCaptchaError) ? "" : "（" + _lastCaptchaError + "）")
+                    : (string.IsNullOrEmpty(webError) ? "（网页验证码获取失败）" : "（" + webError + "）");
+                Diag("[迅雷] captcha 刷新失败："
+                    + (appToken ? (_lastCaptchaError ?? "") : (webError ?? "网页验证码获取失败"))
+                    + "；clientId=" + Mask(ResolveClientId()));
+                throw new QuarkApiException(appToken
+                    ? "迅雷云盘要求验证码，但自动申请 captcha_token 失败" + why + "：" + Truncate(first.ErrorText, 200)
+                    : "迅雷云盘要求验证码，但网页验证码获取失败" + why + "：" + Truncate(first.ErrorText, 200));
             }
 
             _captchaToken = fresh;
+            SyncDeviceIdInQuery(query, _deviceId);
+            SyncClientIdInQuery(query, ResolveClientId());
+            full = BuildUrl(url, query);
             Diag("[迅雷] captcha 已刷新：token=" + Mask(fresh) + "；deviceId=" + Mask(_deviceId)
                 + "；备用设备号=" + Mask(altDeviceId));
             SendOutcome second = await SendOnceAsync(full, method, jsonBody, cancel).ConfigureAwait(false);
+            Diag("[迅雷] 换盾后第二次请求：" + (second.NeedsCaptcha ? "仍要求验证码" : "成功")
+                + (second.NeedsCaptcha ? " err=" + Truncate(second.ErrorText, 120) : ""));
             if (!second.NeedsCaptcha)
                 return second.Payload;
 
@@ -230,16 +263,83 @@ namespace GeZi.Providers.Xunlei
             {
                 _deviceId = altDeviceId;
                 SyncDeviceIdInQuery(query, _deviceId);
+                SyncClientIdInQuery(query, ResolveClientId());
                 full = BuildUrl(url, query);
                 SendOutcome third = await SendOnceAsync(full, method, jsonBody, cancel).ConfigureAwait(false);
+                Diag("[迅雷] 换盾后第三次请求（备用设备号）：" + (third.NeedsCaptcha ? "仍要求验证码" : "成功")
+                    + (third.NeedsCaptcha ? " err=" + Truncate(third.ErrorText, 120) : ""));
                 if (!third.NeedsCaptcha)
                     return third.Payload;
                 second = third;
             }
 
+            // 网页路线再给一次强制刷新机会：取码器缓存可能刚好过期/被服务端提前作废。
+            if (!appToken && CaptchaRefresher != null)
+            {
+                Diag("[迅雷] 网页路线强制刷新 captcha 开始");
+                try { var invalidated = CaptchaInvalidated; if (invalidated != null) invalidated(); }
+                catch { /* 清缓存失败仍尝试重新取码。 */ }
+                try
+                {
+                    var retryGot = await FetchWebCaptchaAsync(query, cancel).ConfigureAwait(false);
+                    if (!string.IsNullOrEmpty(retryGot.captcha))
+                    {
+                        _captchaToken = retryGot.captcha;
+                        altDeviceId = retryGot.altDeviceId;
+                        SyncDeviceIdInQuery(query, _deviceId);
+                        SyncClientIdInQuery(query, ResolveClientId());
+                        full = BuildUrl(url, query);
+                        Diag("[迅雷] 网页 captcha 强制刷新后重试：token=" + Mask(_captchaToken)
+                            + "；deviceId=" + Mask(_deviceId) + "；备用设备号=" + Mask(altDeviceId));
+                        SendOutcome retry = await SendOnceAsync(full, method, jsonBody, cancel).ConfigureAwait(false);
+                        Diag("[迅雷] 网页路线强制刷新后请求：" + (retry.NeedsCaptcha ? "仍要求验证码" : "成功")
+                            + (retry.NeedsCaptcha ? " err=" + Truncate(retry.ErrorText, 120) : ""));
+                        if (!retry.NeedsCaptcha)
+                            return retry.Payload;
+                        if (!string.IsNullOrEmpty(altDeviceId) && altDeviceId != _deviceId)
+                        {
+                            _deviceId = altDeviceId;
+                            SyncDeviceIdInQuery(query, _deviceId);
+                            SyncClientIdInQuery(query, ResolveClientId());
+                            full = BuildUrl(url, query);
+                            SendOutcome retryAlt = await SendOnceAsync(full, method, jsonBody, cancel).ConfigureAwait(false);
+                            if (!retryAlt.NeedsCaptcha)
+                                return retryAlt.Payload;
+                            retry = retryAlt;
+                        }
+                        second = retry;
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch
+                {
+                    // 强制刷新失败：保留第二次的失败原因，下面统一抛出。
+                }
+            }
+
             Diag("[迅雷] 换盾后仍被拒：" + DescribeCaptchaFailure(second.ErrorText));
             throw new QuarkApiException("迅雷云盘验证码刷新后仍失败："
                 + DescribeCaptchaFailure(second.ErrorText));
+        }
+
+        /// <summary>走网页路线取一次 captcha，并把签发设备号同步回 query。</summary>
+        private async Task<(string captcha, string altDeviceId)> FetchWebCaptchaAsync(
+            Dictionary<string, string> query, CancellationToken cancel)
+        {
+            cancel.ThrowIfCancellationRequested();
+            var got = await CaptchaRefresher(ResolveClientId()).ConfigureAwait(false);
+            if (got.captcha == null || got.captcha.Length == 0)
+                return (null, null);
+            if (!string.IsNullOrEmpty(got.deviceId))
+            {
+                _deviceId = got.deviceId;
+                SyncDeviceIdInQuery(query, _deviceId);
+                SyncClientIdInQuery(query, ResolveClientId());
+            }
+            return (got.captcha, string.IsNullOrEmpty(got.altDeviceId) ? null : got.altDeviceId);
         }
 
         /// <summary>一次 GET 的结果：成功则带 ，否则带错误信息。</summary>
@@ -340,6 +440,11 @@ namespace GeZi.Providers.Xunlei
 
                     if (!resp.IsSuccessStatusCode)
                     {
+                        Diag("[迅雷] 请求失败 HTTP " + (int)resp.StatusCode + " " + UrlPathOf(full)
+                            + " error=" + (string.IsNullOrEmpty(err) ? "(无)" : err)
+                            + " token=" + Mask(_panToken) + "(" + (_panToken ?? "").Length + ")"
+                            + " dev=" + Mask(_deviceId) + " cap=" + Mask(_captchaToken)
+                            + "(" + (_captchaToken ?? "").Length + ")");
                         // 带 HTTP 状态：401=凭据拒，5xx/429=稍后重试，
                         // 上层勿靠文本猜（T66）。
                         throw new QuarkApiException(string.Format(
@@ -365,15 +470,18 @@ namespace GeZi.Providers.Xunlei
             try
             {
                 _lastCaptchaError = "";
-                // 2026-12-27：App 路线（安卓协议）的 captcha_sign 必须用 32 位 hex 安卓设备号；
-                // 旧版用网页设备号 wdi10.… 算签名 → 服务端 400 invalid captcha_sign（detail: device not match）。
-                // 调用方传了 appDeviceId 就用它；没传时回退 _deviceId（兼容旧调用/测试）。
-                string appDev = !string.IsNullOrEmpty(_appDeviceId) ? _appDeviceId : _deviceId;
+                // 2026-12-31：captcha/init 的 device_id 必须与 pan 请求的 X-Device-Id / query device_id 完全一致。
+                // 调用方已在 SendWithCaptchaAsync 把 _deviceId 归一成 32 位 hex；这里优先用它。
+                string appDev = XunleiProtocol.IsIdentifier(_deviceId)
+                    ? _deviceId
+                    : (XunleiProtocol.IsIdentifier(_appDeviceId) ? _appDeviceId : XunleiProtocol.NewIdentifier());
                 if (string.IsNullOrEmpty(appDev))
                 {
                     _lastCaptchaError = "缺少 App 设备号（无法走 App 验证码路线）";
                     return "";
                 }
+                if (!XunleiProtocol.IsIdentifier(_deviceId))
+                    _deviceId = appDev;
                 string ts = XunleiProtocol.NowTimestamp();
                 var body = new Dictionary<string, object>
                 {
@@ -570,6 +678,15 @@ namespace GeZi.Providers.Xunlei
                 query[XunleiConstants.DeviceIdParam] = deviceId;
         }
 
+        /// <summary>把 query 里那份 client_id 副本同步成当前 token 的 aud（App/网页两套）。</summary>
+        private static void SyncClientIdInQuery(Dictionary<string, string> query, string clientId)
+        {
+            if (query == null || string.IsNullOrEmpty(clientId))
+                return;
+            if (query.ContainsKey(XunleiConstants.ClientIdParam))
+                query[XunleiConstants.ClientIdParam] = clientId;
+        }
+
         private static string BuildUrl(string baseUrl, Dictionary<string, string> query)
         {
             if (query == null || query.Count == 0)
@@ -670,5 +787,10 @@ namespace GeZi.Providers.Xunlei
                 return "";
             return s.Length <= max ? s : s.Substring(0, max) + "…";
         }
+    }
+
+    /// <summary>启动快速校验遇到验证码时抛出；由 ValidateAsync 捕获并按登录有效处理。</summary>
+    internal sealed class XunleiCaptchaDeferredException : Exception
+    {
     }
 }

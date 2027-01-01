@@ -70,7 +70,7 @@ namespace GeZi
                     AppDomain.CurrentDomain.BaseDirectory, "startup-error.log");
                 AppendRolling(path,
                     DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  [" + where + "]\r\n"
-                    + ex + "\r\n\r\n",
+                    + GeZi.Core.Support.PackRedactor.Redact(ex.ToString()) + "\r\n\r\n",
                     FatalLogMaxBytes);
             }
             catch
@@ -118,7 +118,7 @@ namespace GeZi
             }
             catch { /* 接不上也不影响启动与解密 */ }
 
-            // 隐藏诊断：--h2bench，用本机登录态实测 h1/h2 吞吐后直接退出。
+            // 隐藏诊断：--h2bench，用本机登录态实测 H2 吞吐后直接退出。
             // 正常启动不带这个参数，行为与之前完全一致。
             if (H2Bench.TryRun(e.Args))
             {
@@ -147,23 +147,32 @@ namespace GeZi
             DispatcherUnhandledException += (s, args) =>
             {
                 LogFatal("DispatcherUnhandledException", args.Exception);
+                // 已知原因直接给用户可行动的中文说明；只有 ErrorText 也无法归因时才显示「内部错误」。
+                string reason = ErrorText.Describe(args.Exception);
+                bool unknown = ErrorText.IsUnknown(args.Exception);
+                string cleanReason = (reason ?? "").Trim().TrimEnd('。', '.', ' ');
+                string body = unknown
+                    ? "程序遇到一个内部错误。\n\n已记录到日志。请重启后再试；若反复出现，请把日志反馈给我们。"
+                    : "操作失败：" + cleanReason + "。\n\n已记录到日志。";
+                MessageBoxImage icon = unknown ? MessageBoxImage.Error : MessageBoxImage.Information;
                 // 改用自绘对话框保持外观统一。此处可能在主窗口建立前触发，
                 // owner 传当前活动窗口（可能为 null → 自动居中屏幕）。
                 try
                 {
-                    // 不给用户看 ex.Message 原文（多半是英文 .NET 消息，用户看不懂也做不了什么）；
-                    // 只说发生了什么 + 下一步。原始异常已由 LogFatal 落盘。
                     AppDialog.Show(Current != null ? Current.MainWindow : null,
-                        "程序遇到一个内部错误：" + ErrorText.Describe(args.Exception)
-                        + "。\n\n已记录到日志。请重启后再试；若反复出现，请把日志反馈给我们。",
-                        "鸽子下载", MessageBoxButton.OK, MessageBoxImage.Error);
+                        body, "鸽子下载", MessageBoxButton.OK, icon);
                 }
                 catch
                 {
                     // 对话框自身失败时退回系统弹窗，保证用户至少能看到错误
-                    MessageBox.Show("程序遇到一个内部错误：" + ErrorText.Describe(args.Exception)
-                        + "。\n\n已记录到日志，请重启后再试。",
-                        "鸽子下载", MessageBoxButton.OK, MessageBoxImage.Error);
+                    try
+                    {
+                        MessageBox.Show(body, "鸽子下载", MessageBoxButton.OK, icon);
+                    }
+                    catch
+                    {
+                        // 弹窗自身失败时不再抛回 UI 线程
+                    }
                 }
                 args.Handled = true;
             };

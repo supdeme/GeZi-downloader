@@ -39,10 +39,6 @@ namespace GeZi.Providers.Aliyun
         private string _avatarUrl = "";
         private DateTime _accessTokenExpiresAt = DateTime.MinValue;
 
-        /// <summary>换 access_token 的互斥闸门。</summary>
-        private readonly System.Threading.SemaphoreSlim _tokenGate =
-            new System.Threading.SemaphoreSlim(1, 1);
-
         /// <summary>网页直接给出的短期 access_token。</summary>
         private readonly string _webAccessToken;
 
@@ -194,6 +190,9 @@ namespace GeZi.Providers.Aliyun
 
         /// <summary>设备身份（device_id + 私钥）**首次生成**时的回调。</summary>
         public static Action<string, string> DeviceIdentityCreated { get; set; }
+
+        /// <summary>2026-12-31：refresh_token 轮换回调（旧 refresh_token, 新 refresh_token），宿主据此立刻落盘并写回对应账号行。</summary>
+        public static Action<string, string> TokenRenewed { get; set; }
 
         /// <summary>当前 refresh_token（用于持久化；调用方负责加密）。</summary>
         /// <summary>当前短期 access_token（供界面/持久化读取，可能为空）。</summary>
@@ -384,6 +383,7 @@ namespace GeZi.Providers.Aliyun
                 // 转存出来的目录 id（本文件私有）。声明在 try 之外，catch 里才能清掉
                 // 「转存成功、但后面抛异常」留下的副本（2026-12-04，与迅雷那处同一类泄漏）。
                 string storedFolder = null;
+                string storedFileId = null;
                 try
                 {
                     // 🚨 顺序（2026-10-25 用户实测后调整）：**先转存，再免转存**。
@@ -396,6 +396,7 @@ namespace GeZi.Providers.Aliyun
                         .ConfigureAwait(false);
                     url = saved.url;
                     storedFolder = saved.folderId;
+                    storedFileId = saved.fileId;
 
                     if (string.IsNullOrEmpty(url))
                     {
@@ -469,6 +470,8 @@ namespace GeZi.Providers.Aliyun
                         Sha256 = f.Sha256,
                         // 走了转存兜底才有值；下载结束由上层调 CleanupStoredAsync 删这个目录。
                         StoredId = storedFolder,
+                        StoredFileId = storedFileId,
+                        StoredIdIsFolder = !string.IsNullOrEmpty(storedFolder) && string.IsNullOrEmpty(storedFileId),
                     });
                 }
                 catch (Exception ex)
@@ -608,7 +611,7 @@ namespace GeZi.Providers.Aliyun
             return null;
         }
 
-        private async Task<(string url, string folderId)> SaveShareFileAsync(
+        private async Task<(string url, string folderId, string fileId)> SaveShareFileAsync(
             PanShareRef shareRef, PanFileEntry file, string shareToken, CancellationToken cancel)
         {
             string folderId = null;
@@ -628,7 +631,7 @@ namespace GeZi.Providers.Aliyun
                 if (string.IsNullOrEmpty(OwnDriveId))
                 {
                     _lastSaveError = "阿里没有取到 drive_id（资源盘/备份盘都为空），无法转存。";
-                    return (null, null);
+                    return (null, null, null);
                 }
 
                 // 🚨 2026-11-03 改成分两层（用户要求「转存文件夹名统一为 GeZi」）：
@@ -638,7 +641,7 @@ namespace GeZi.Providers.Aliyun
                 if (string.IsNullOrEmpty(parentFid))
                 {
                     _lastSaveError = "阿里无法创建 GeZi 中转文件夹（根目录无写权限？）";
-                    return (null, null);
+                    return (null, null, null);
                 }
 
                 string folderName = "t_" + Guid.NewGuid().ToString("N").Substring(0, 12);
@@ -657,7 +660,7 @@ namespace GeZi.Providers.Aliyun
                 {
                     // 🚨 不能静默返回 —— 建不出目录就没有任何东西可下，原因必须留痕。
                     _lastSaveError = "阿里建临时目录失败：" + DescribeError(mkRes);
-                    return (null, null);
+                    return (null, null, null);
                 }
 
                 // 🚨 必须走批量网关 /adrive/v4/batch（内层 url = "/file/copy"）。
@@ -743,16 +746,16 @@ namespace GeZi.Providers.Aliyun
                         _lastSaveError = "阿里转存没成功：中转目录里没有出现与源文件同名的新文件"
                             + "（share_id " + shareRef.ShareId + "，源 file_id " + file.Fid
                             + "，目录里新增 " + freshCount + " 个）";
-                        return (null, folderId);
+                        return (null, folderId, null);
                     }
                 }
 
                 if (string.IsNullOrEmpty(finalId))
-                    return (null, folderId);   // 目录已建出来，交给上层按终态清理
+                    return (null, folderId, null);   // 目录已建出来，交给上层按终态清理
 
                 // ④ 取自有盘直链（三代接口依次尝试，见 FetchOwnDownloadUrlAsync）
                 string url = await FetchOwnDownloadUrlAsync(finalId, cancel).ConfigureAwait(false);
-                return (url, folderId);
+                return (url, folderId, finalId);
             }
             catch (OperationCanceledException)
             {
@@ -765,7 +768,7 @@ namespace GeZi.Providers.Aliyun
                 // 缓存的 GeZi 目录 id 可能已经失效（被用户删掉/换了账号）：
                 // 清掉，让下一个文件重新解析，而不是拿死 id 继续失败。
                 InvalidateRootFolderCache();
-                return (null, folderId);
+                return (null, folderId, null);
             }
         }
 

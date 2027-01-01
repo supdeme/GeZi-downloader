@@ -1,4 +1,4 @@
-// GeZi —— 多网盘下载器 (Multi-cloud downloader)
+﻿// GeZi —— 多网盘下载器 (Multi-cloud downloader)
 
 using System;
 using System.ComponentModel;
@@ -17,8 +17,11 @@ namespace GeZi
     /// <summary>任务列表条目（带变更通知，供进度条/状态实时刷新）。</summary>
     public class TaskItem : INotifyPropertyChanged
     {
-        public DownloadJob Job { get; }
+        public DownloadJob Job { get; private set; }
         public string Name { get; }
+
+        /// <summary>待取链占位行：还没有真实下载任务，不能定位/播放/删除本地。</summary>
+        public bool IsPlaceholder { get; internal set; }
 
         /// <summary>任务所属网盘的中文名（夸克 / UC / 阿里云盘 / 迅雷云盘）。</summary>
         public string PanGroup { get; }
@@ -59,6 +62,25 @@ namespace GeZi
             PanGroup = string.IsNullOrWhiteSpace(group)
                 ? PanUrlParser.DisplayNameOf(GeZi.Core.Api.PanKind.Quark)
                 : group;
+        }
+
+        /// <summary>待取链占位行拿到真实任务后原地接上，不换行、不丢排序。</summary>
+        internal void AttachJob(DownloadJob job)
+        {
+            if (job == null) return;
+            IsPlaceholder = false;
+            Job = job;
+            OnChanged(nameof(Job));
+            State = JobState.Queued;
+            Phase = "";
+            Error = "";
+            Done = 0;
+            Total = job.ExpectedSize > 0 ? job.ExpectedSize : (job.Pending != null ? job.Pending.Size : 0);
+            Percent = 0;
+            Speed = 0;
+            DisplaySpeed = 0;
+            OnChanged(nameof(CanPlay));
+            OnChanged(nameof(CanLocate));
         }
 
         private JobState _state = JobState.Queued;
@@ -199,6 +221,7 @@ namespace GeZi
             get
             {
                 if (Job == null) return false;
+                if (IsPlaceholder || State == JobState.WaitingLink) return false;
 
                 // 2026-12-05：顺序写下架、恒共写，旧「不下完不给播」分支已删。
 
@@ -213,6 +236,9 @@ namespace GeZi
                 return true;
             }
         }
+
+        /// <summary>有落盘路径且不是待取链占位行才显示「定位」。</summary>
+        public bool CanLocate => Job != null && !IsPlaceholder && !string.IsNullOrEmpty(Job.Dest);
 
         /// <summary>目标盘是不是机械硬盘。**严格判定**：探不出（USB 桥、网络盘）不算机械盘 —— 这里宁可少提示一句，也不要对着一块固态盘说「机械盘不能边下边看」。</summary>
         private bool IsHddTarget
@@ -403,15 +429,17 @@ namespace GeZi
 
                 switch (State)
                 {
+                    case JobState.WaitingLink:
+                        return string.IsNullOrEmpty(_phase) ? "等待取链" : _phase;
                     case JobState.Queued: return "排队中";
                     case JobState.Downloading:
                         // 收尾（合并分片）：核心层报阶段说明
                         return string.IsNullOrEmpty(_phase) ? "下载中" : _phase;
                     case JobState.Paused:
-                        // 暂停即时生效，取消「暂停中…」
-                        return "已暂停";
+                        // 2026-12-28：有错误信息 = 可继续/可重试；普通暂停仍显示已暂停。
+                        return string.IsNullOrEmpty(Error) ? "已暂停" : "可继续";
                     case JobState.Completed: return "完成";
-                    case JobState.Failed: return "失败";
+                    case JobState.Failed: return "可继续";
                     case JobState.Cancelled: return "已取消";
                     // 去重跳过：非失败，同文件已在下
                     case JobState.Skipped: return "已跳过";
@@ -426,8 +454,8 @@ namespace GeZi
         {
             get
             {
-                if (State == JobState.Failed && !string.IsNullOrEmpty(Error))
-                    return "失败: " + Error;
+                if ((State == JobState.Failed || State == JobState.Paused) && !string.IsNullOrEmpty(Error))
+                    return "可继续: " + Error;
                 // 「已跳过」须带原因。
                 if (State == JobState.Skipped && !string.IsNullOrEmpty(Error))
                     return "已跳过: " + Error;

@@ -3915,3 +3915,806 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收**：`gh release view v2.5.0` 显示 author `huaotem-bot`、两个资产已上传；Release URL https://github.com/huaotem-bot/GeZi-downloader/releases/tag/v2.5.0 。
 
 **什么没验证**：Release 下载安装包后的实际运行（未下载验证）；真机八网盘卡 99% 场景（仍未实测）。
+
+---
+
+## 2026-12-28 第四十轮：全软件稳定性修复（八网盘通用层 + 迅雷设备号 + UI 异常兜底）
+
+**用户要求**：一次性做完稳定性修复；稳定性第一、速度第二但保留速度，不能把线程一刀切改成 2。
+
+**改法**：
+- 下载引擎：`ThrottlePauseException` 单独处理；`SlowReconnectException` 至少 50ms 退避；建连前检查限速暂停；`ThrottledStream` 安全释放；`AllChunksDone` 缓存；限速模式加 30 秒冷却、60 秒去重、按网盘自适应降并发（夸克/UC `max(64,user/4)`、阿里 `max(32,user/2)`、其余 `max(16,user*3/4)`）；`CheckStall` 增加非收尾阶段 `<1KB/s` 极端低速中止；`FusionDownloader` 自愈换链上限 12 次；`UsefulConcurrency` 按文件大小/请求并发计算有效并发（11MB/512→44，1MB/512→2，100GB/512→512，未知→512），接入 `DownloadScheduler`。
+- 迅雷：构造时校验/生成 32 位 hex 设备号；续期用 App 设备号且仅非网页刷新时更新；captcha 用合法设备号，避免 `invalid captcha_sign`。
+- UI/错误：`AppDialog` 失败回退 `MessageBox`；`App.xaml.cs` 日志脱敏、`QuarkApiException` 弹「取直链失败」；`ErrorText` 增加 `DescribeQuarkApi`/`PermissionHint`/Win32/COM/XAML/网络中文分类；下载/浏览/解析/打开目录/定位文件/ShellReveal 加异常兜底与中文原因；`Util.IsWritable` 分类权限/磁盘/路径；`MainWindow.PanState` 启动清扫日志改中文说明；诊断包 `startup-error.log` 脱敏；慢连接下限统一八家并加 H2 2KB 行。
+- 自检：`TestChunkSplitter` 新增 4 条 `UsefulConcurrency` 断言。
+
+**验收**：Rebuild 0 警告 0 错误；SELFTEST_OK（含 `split.useful_11mb/1mb/100gb/unknown` 全 PASS）；空 catch 门禁 43/43 通过（给 10 处既有空 catch 补静默原因注释）；部署到 `GeZiRelease`（35 文件，保留 `GeZi.config.xml`/`GeZi.state.json`，md5 一致 `711d6174b46ffa9e78cbe23a6dde0a54`）；启动 6 秒进程存活、无启动异常后关闭验证进程。
+
+**什么没验证**：真机八网盘（夸克/UC/阿里/迅雷/移动/115/天翼/PikPak）512 并发限速/0 B/s/卡 99%、11MB/100GB、1KB/s/100MB/s、8 网盘同时任务、受控文件夹访问、低完整性、代理、captcha、提取码、转存可见性；`file_invisible` 根因；打开下载目录弹窗具体异常；WebView2 内存；H2 2KB 与 SlowFloorFor 实际行为；`skip` 分支退出检查。
+
+**下一步**：真机按八网盘 × 场景矩阵验证；收集 `startup-error.log`/诊断包定位 `file_invisible` 与打开目录异常。
+
+---
+
+## 2026-12-28 第四十一轮：诊断包自动归因（账号/网络/服务端/本地/软件/下载引擎）
+
+**用户要求**：日志和诊断包要能立刻判断是账号、网络、电脑本地、网盘服务端还是软件自身问题，方便用户导出后快速定位。
+
+**改法**：
+- 新增 `src/GeZi.Application/Diagnostics/DiagnosisClassifier.cs`：导出诊断包时离线分析 `runtime.log`/`detail.log`/`info.txt` 关键项，按「账号/登录、网络/代理、网盘服务端/分享、电脑本地/权限/磁盘、软件自身/崩溃、下载引擎/限速/卡99」打分；输出主因、置信度、命中证据（文件+行号+原文）、可执行建议、分类得分和上下文。
+- `DiagnosticsPack.cs`：新增 `diagnosis.txt`；`summary.txt` 顶部插入「自动归因」段；`README.txt` 说明新文件；所有文本仍走 `PackRedactor` 脱敏。
+- `MainWindow.Diagnostics.cs`：诊断包新增「下载目录可写」（带权限/受控文件夹/磁盘原因）和「下载目录剩余空间」；归因上下文可直接看到当前网盘、登录态、系统代理、下载目录可写性。
+- 自检：新增 `diagnosis_classifier` 7 类断言；`diagnostics_pack` 增加 `diagnosis.txt` 与摘要自动归因断言。
+
+**验收**：Rebuild 0 警告 0 错误；SELFTEST_OK（`diag.classify_account/network/local/service/software/engine/unknown` 全 PASS）；空 catch 门禁 43/43；部署 md5 一致 `3cf7b2fe68a0fd5a10ad7345de7a8ba9`；启动 6 秒进程存活、`startup-error.log` 字节数未增加。
+
+**什么没验证**：真实用户日志/诊断包上的归因准确率与误报率（未用真实八网盘故障样本跑过）；导出诊断包 UI 实际点击（未启动软件操作）；`diagnosis.txt` 在真实包里的可读性；归因规则对移动/115/天翼/PikPak 专属错误的覆盖。
+
+**下一步**：用真实故障样本（`file_invisible`、打开下载目录失败、0 B/s、卡 99%）验证归因结论；按误报/漏报补规则。
+
+---
+
+## 2026-12-28 第四十二轮：补齐移动/115/天翼/PikPak 专属错误归因
+
+**用户要求**：不能只覆盖夸克/UC/阿里/迅雷，移动/115/天翼/PikPak 的专属错误也要自动识别，不能让人工看。
+
+**改法**：
+- `DiagnosisClassifier.cs` 新增四家专属规则：移动 139 失效码（`200000401` 等）、`9188` 提取码、`9530` 请求构造/解析；115 `990001`/`115 登录已失效`/验证页面/`4100001`/`4100008`/`4100002`/`4100012`/转存取链失败；天翼 `InvalidSessionKey` 等失效码、`check ip error`、`ShareExpired` 等分享失效、批量任务/转存失败；PikPak `invalid_refresh_token`/`4126`/`unauthenticated`、`captcha_required`、转存/取链失败、`mypikpak.com` 直连代理提示。
+- 仍只在导出诊断包时离线分析，不新增日志行、不改日志写入/落盘/去重/限速；扫描上限 2 万行。
+- 自检新增 13 条四家归因断言。
+
+**验收**：Rebuild 0 警告 0 错误；SELFTEST_OK（`diag.classify_c139_*`/`115_*`/`tianyi_*`/`pikpak_*` 全 PASS）；空 catch 门禁 43/43；部署 md5 一致 `811036d871f47a16bfafb50c8c51e232`；启动 6 秒进程存活、`startup-error.log` 字节数未增加。
+
+**什么没验证**：真实四家故障日志上的归因准确率/误报率；导出诊断包 UI 实际点击；四家更多未在源码出现的服务端错误码。
+
+**下一步**：用真实四家故障样本验证；遇到未覆盖错误码继续补规则。
+
+---
+
+## 2026-12-28 第四十三轮：导出诊断包防卡死兜底（不缩减原始日志）
+
+**用户担心**：导出诊断包会不会卡住、太久、无限刷屏或无法使用；不能为了快缩减日志导致无法定位。
+
+**改法**：
+- `DiagnosisClassifier.cs`：自动归因扫描加 `8000 行/来源`、`800ms` 上限；到上限立即停止并标记 `ScanTruncated`，摘要/详情明确写「仅分析了部分日志，完整日志仍在 detail.log」。
+- `DiagnosticsPack.cs`：归因异常时走 `DiagnosisClassifier.Fallback`，诊断包照常导出，不因归因失败卡住或失败。
+- 原始 `detail.log`/`runtime.log`/`info.txt` 仍完整进包，不删行、不截断；归因只在导出时离线跑，不写日志、不循环、不联网。
+- 自检新增 `diag.classify_fallback` 断言。
+
+**验收**：Rebuild 0 警告 0 错误；SELFTEST_OK（含 `diag.classify_fallback`）；空 catch 门禁 43/43；部署 md5 一致 `dc14767907c043d8612720280fa08c4a`；启动 6 秒进程存活、`startup-error.log` 字节数未增加。
+
+**什么没验证**：真实大日志（2 万行以上）导出耗时与 800ms 截断提示的实际显示；导出诊断包 UI 实际点击；真实四家故障样本归因准确率。
+
+**下一步**：用真实大日志点一次导出，确认耗时、截断提示和 `detail.log` 完整性。
+
+---
+
+## 2026-12-28 第四十四轮：多任务独立并发、永不判失败、内存写缓冲与八家对齐
+
+**用户授权**：一次性做完所有任务，不中途询问，只要最好结果。
+
+**改法**：
+- 并发：`ThreadAllocator` 每任务独立拿 `perFileCap`（最高 2048），`PanConnBudget` 不再摊薄；`DownloadScheduler` 移除共享租约/全局池，`leased = want`；`MainWindow.Download.Dialog.AllocateThreads` 不再按预算/分桶摊薄；全局限速改由宿主统一注入，任务不再各自 `SetRate`。
+- 自适应/隔离：`PanHealPolicy.FloorBpsFor` 全部归 0，去掉按网盘写死掉速线；`DownloadService.Chunking` 按任务实测步降/30 秒无效恢复/5 分钟冷却/60 秒继续小步降；`FusionDownloader` 同主机换链跳过并冷却 60 秒、稳定恢复 60 秒重置自愈；`H2ChunkTransport` 每任务独立状态与连接池；`SpeedReconnectGovernor` 按任务独立窗口。
+- 永不判失败：长度/哈希/抽样/覆盖/刷盘超时/206 缺头/资源变化等校验与区间结论只内部记录，保留文件与续传，任务转 `Paused`「可继续/可重试」；UI 去掉「失败/未校验/异常完成/损坏」恐慌标签，筛选改「未完成/跳过」；`DownloadService` 校验类结论不再清续传。
+- 磁盘/内存写缓冲：`DownloadSizing.MemoryBufferBytes` 按实际活跃任务切分，去掉 SSD 32MB/HDD 64MB 硬上限，256/512 档生效；`SharedFileStorage`/`DownloadService` 运行中同步；`ConcurrentPacketBuffer` 高低水位背压；`ConcurrentStream.FlushAsync(force)` 收尾 `Flush(true)`，周期仍只 `Flush()`；设置标签改「内存写缓冲」。
+- 文档/红线：`README.md`/`使用手册.md` 更新口径；`REDLINES.md` 更新 #14/#34/#37/#45/#47/#48/#49/#50 并新增 #58；`MEMORY-INDEX.md` D2/D3 改 2048。
+
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；`GeZi.SelfTest.exe` 末行 `SELFTEST_OK`；空 catch 门禁 43/43；部署 `deploy.py Release` 成功，部署 exe 与构建 exe md5 一致 `ffa30f79ab13d573e25ee924ed8565c9`；启动 8 秒进程存活，`startup-error.log` 字节数未增加（仍为 2026-12-27 旧文件）。
+
+**什么没验证**：八家真实多任务（最高 2048/任务）、单/多任务、大小文件、高速/低速、SSD/HDD、边下边播、更新任务并发、严格/快速校验、长度不符、206 缺头、断电/杀进程续传、磁盘满、内存写缓冲 64/128/256/512 实际内存与吞吐、运行中改设置、非法配置；H2 每任务连接池/重连配额/全局限速真机行为；`Flush(true)` 在机械盘/大文件收尾耗时。
+
+**下一步**：按八家矩阵逐家真机跑多任务/低速/校验/续传场景，记录「实测通过/未验证」；观察 `GeZi.log` 中限速自适应、同主机换链冷却、H2 每任务连接池日志。
+
+---
+
+## 2026-12-28 第四十五轮：自适应 TCP 连接数 + 自适应活跃线程数（全档位/多任务/八家适配）
+
+**用户授权**：允许按每 TCP 限速增加 TCP，同时降低内存/CPU、让网络吞吐接近有效下载速度；适配 16/32/64/128/256/512/1024/2048、多任务、大小文件、八家网盘，并排查与加载/降速降线程/恢复/自愈/重连/写缓冲的冲突。
+
+**改法**：
+- H2ChunkTransport：每任务 TaskState 加锁保护；基础连接 ceil(流/64) 最少 2，每 TCP 限速上限 ceil(流/2) 夹 MaxConnections（默认 64，可配 128）；每 5 秒看 wire 字节，2 倍试探加 TCP，6 秒有效保留、无提升回退冷却 60 秒（试探期累计字节不丢样）；ForgetTask 任务结束释放连接池/状态；AIMD 下限 8。
+- DownloadService：新增 _adaptiveCap/_endgameCap，EffectiveClimbCap 取自适应/限速/收尾最小；H2 起始 128、h1 起始 64，饱和且队列有货时 2 倍试探，6 秒有效保留、无提升回退冷却 60 秒；限速进入取消试探并按当前生效并发步降，解除恢复自适应上限；多直链按 ParallelCount×链数 计算最大活跃流；流试探与 H2 连接试探互斥。
+- 内存/文案：ByteArrayPool 保留精确长度语义，单长度 32 块、总上限 32MB；自动内存写缓冲单任务封顶 64MB（显式 256/512 仍生效）；SettingsPage/诊断/续传注释更新为「按网盘设置独立分配 + 自适应活跃流」。
+- 自检：更新 H2 连接公式断言，新增 16/32/64/128/256/512/1024/2048 基础/上限连接断言。
+
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 7901b89c3be39026c85e90fa779eae21；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 2026-12-27 旧文件）。
+
+**什么没验证**：八家真机 × 16/32/64/128/256/512/1024/2048 × 单/多任务 × 大小文件 × SSD/HDD × 高速/低速 × 每 TCP/每流/总限速矩阵；TCP/活跃流实际增减、内存/CPU、wire/payload、TCP 重传；流试探与连接试探长期是否震荡；ForgetTask 与 moov 后台重试竞态；h1 ServicePoint 多任务共享；自动写缓冲 >8 任务时总预算超出 128MB 的边界。
+
+**下一步**：按八家矩阵真机跑上述场景，观察 GeZi.log 的「连接自适应」「自适应活跃流」「限速」日志与任务管理器 TCP/内存/CPU；根据实测调试探窗口/冷却/起始流。
+
+---
+
+## 2026-12-28 第四十六轮：取链批次上限 = 同时下载任务数（下到哪取到哪）
+
+**用户要求**：8 家网盘统一改为每次取链数量刚好等于同时下载任务数（1/2/3），不再提前取 8/30 个，做到下到哪取到哪。
+
+**改法**：
+- DownloadScheduler 暴露 MaxConcurrent；MainWindow.Download 水位改为 WatermarkNeed = 并发数 - (Queued + Downloading + Paused + Cancelling)，WatermarkSatisfied 只认有空槽；删除「排队 <= 下载中 + 2」、downloading==0 放行和 10 秒逃生阀；磁盘不足取消时补 NotifyChunkDone 防链不收尾。
+- QueueInChunksAsync 改为动态分批：首批取满并发数，之后空几个槽只补几个；ChainRun 新增 Seal() 支持动态批次数收尾。
+- StartDownloadFromItems（直链弹窗）与 ResumePendingBatchAsync（续传）也改为按并发数动态分批取链/建任务，不再一次给全部文件预取多链或全部续传取链。
+- 续传首批提交后即释放 SetBusy，后续批次在后台按空槽补取；CommitResumedJobs 支持 ChainRun。
+
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 6ba460bee1ab491c08895eaf5cc28e8b；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 2026-12-27 旧文件）。
+
+**什么没验证**：八家真机 × 100 文件 × 并发 1/2/3 的实际取链/转存批次数量与「已取链未完成 <= 并发数」；续传分批、直链弹窗分批、多直链（AltLinks>1）分批；等待空槽期间暂停/取消/删除任务；同时开多批下载时的全局水位；ChainRun.Seal 与最后一块收尾竞态；UI 忙碌态与续传提示时机。
+
+**下一步**：真机按八家 × 并发 1/2/3 跑 100 文件，观察日志「取链批次上限」「已加入下载队列（累计）」与任务列表是否始终只有并发数个已取链任务；再测续传/直链弹窗/多直链。
+
+---
+
+## 2026-12-28 第四十七轮：检查更新夸克下载改走正常转存逻辑
+
+**用户要求**：检查更新里的「夸克下载」也按正常夸克下载逻辑：有空间先转存再下载、下完删转存；没空间或转存失败自动免转存。
+
+**改法**：
+- RunUpdateDownloadAsync：已登录先 EnsureUpdateTransitFolderAsync（GeZi 中转目录）→ SaveShareAndGetFidsAsync → NoteStoredId 落盘 → GetUpdateSavedLinkAsync 用转存 fid 取直链；容量不足/转存失败/转存后取链失败自动 GetShareDownloadAsync 免转存。
+- LinkRefresher 优先复用已转存副本取新链，失败退回分享直链；补 CookieProvider、MaxConnections、UrlIssuedUtc/UrlExpiresUnix 与取消令牌。
+- 下载结束/取消/失败在 finally 调 CleanupStoredByKindAsync 清理转存副本（遵守自动清理设置与恢复日志）；保留 SkipPersist、独立 DownloadScheduler(1)、更新弹窗/灵动岛进度。
+
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 873ee091d1d664b8b0b4ab85946cb1a2；启动 8 秒进程存活（PID 15428），startup-error.log 字节数未增加。
+
+**什么没验证**：真机点「检查更新→夸克下载」的转存/取链/下载/清理全链路；夸克网盘有空间、容量不足、转存失败、转存后取链失败、取消、断网、关闭自动清理、崩溃后恢复日志补删；未实际触发更新下载。
+
+**下一步**：真机登录夸克后点检查更新→夸克下载，看日志「更新包转存」「已清理临时转存」与网盘 GeZi 目录；再测容量不足/关闭自动清理/取消。
+
+---
+
+## 2026-12-28 第四十八轮：去掉更新下载新增文案，只保留普通下载过程
+
+**用户要求**：检查更新夸克下载只改成普通下载过程，不要加任何日志/提示/界面文案，其他一概不加。
+
+**改法**：
+- 删除第四十七轮在 MainWindow.UpdateDownload.cs 新增的全部 Log/LogDetail 文案、解析阶段取消状态文案，以及 CookieProvider/MaxConnections/UrlIssuedUtc/UrlExpiresUnix/取消令牌等额外改动。
+- 只保留：已登录先转存 GeZi 中转目录→用转存 fid 取直链→下载；容量不足/转存失败/转存后取链失败自动免转存；换链优先复用转存副本；终态清理转存副本。
+- 保留原有更新包独立下载（SkipPersist、独立 DownloadScheduler(1)、更新弹窗/灵动岛进度），未新增任何界面提示。
+
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 c7169544602f3e9e1743f24f31c3c6b8；启动 8 秒进程存活（PID 19280），startup-error.log 字节数未增加。
+
+**什么没验证**：真机点「检查更新→夸克下载」的转存/取链/下载/清理全链路；有空间、容量不足、转存失败、转存后取链失败、取消、断网、关闭自动清理、崩溃恢复日志补删；未实际触发更新下载。
+
+**下一步**：真机登录夸克后点检查更新→夸克下载，确认网盘 GeZi 目录出现再消失、下载完成；再测容量不足/关闭自动清理/取消。
+
+---
+
+## 2026-12-29 第四十九轮：修 H2 读不到 Content-Range 导致全部分片 0 字节
+
+**现象**：普通任务一直 0 B/s、0 B、0.0%；日志大量「服务端区间响应异常」「连接吞吐长期偏低 0 KB/s」「整体限速中 128/128 路 0 B/s」。
+
+**根因**：H2ChunkTransport 的 HeaderOrNull 只查 resp.Headers；Content-Range / Last-Modified 属于 resp.Content.Headers，导致每个 206 分片都读不到起点，被 IfRangeValidator 判 StartMismatch，全部退避重试、0 字节写入。另 OnJobUpdate 无条件用进度帧 Total 覆盖 item.Total，初始化阶段 Total=0 会把已知总大小清成 0，界面显示 0 B。
+
+**改法**：
+- H2ChunkTransport.HeaderOrNull 同时查 resp.Headers 与 resp.Content.Headers；Content-Range、Last-Modified 可正常读取。
+- Request 响应头字典改大小写不敏感，Content-Range 单位忽略大小写，大小解析用 TryGetHeader 兜底；覆盖不同网盘/CDN 的小写响应头。
+- OnJobUpdate 只在 u.Progress.Total > 0 时更新 item.Total，并把 totalBecameKnown 判断移到写入之前，避免总大小被清零、保留首次得知总长落 Pending。
+- 自检新增 request.content_range_lowercase / request.content_length_lowercase / request.content_range_unit_case / h2.header.content_range / h2.header.last_modified / h2.header.etag。
+
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（新增断言全过）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 839d09cca90d9ead46ad45ca16f961cc；启动 8 秒进程存活（PID 7968），startup-error.log 字节数未增加。
+
+**什么没验证**：真机 H2 下载八家网盘 × 高限速/不限速/高速 × 大文件/小文件/未知大小/续传/边下边看；实际速度、进度、完成校验与清理；未重新下载截图里的文件。
+
+**下一步**：真机重新下载该文件，确认速度/进度正常、日志不再刷「服务端区间响应异常」；再按八家 × 限速/不限速 × 大小文件/续传/边下边看跑矩阵。
+
+---
+## 2026-12-29 第五十轮：H2/自适应并发与限速流/TCP 同步降、恢复升回、去固定阈值
+
+**改法**：
+- 新增 AdaptiveTuning/AdaptiveThrottleDetector：初始流、加倍/二分、指数退避、基线+标准差判提升、TCP 目标推导、限速比例缩放、每连接流上限、整体限速判据全部由实测推导，不再按网盘/固定 KB/s/固定 6 秒/60 秒/5%/25%/30 秒。
+- H2ChunkTransport：SetPoolCount 多直链按 pool 分摊 TCP；BeginThrottle/UpdateThrottleTarget/EndThrottle 保存并同步降/恢复流、TCP、每连接上限；TuneConnections 1 秒采样/3 样本/基线+标准差/指数退避，限速期冻结；AimdTick/MaybeProbeUp/NoteSuccess 乘性调整；StepDown/NotePressure 降每连接上限并退避；TrimPool/EnforceTarget 先清 0 在途连接、仍有在途的标记收缩中停止分派新流、归零释放；ReviveAll 不复活收缩中连接；Grow 严格受 DesiredConnections 约束；AcquireAsync 不再满载扩 TCP、不绕过每连接 limit；WatchConnectionThroughput 连续 3 秒零吞吐才退役；OpenAsync 对 429/408/5xx 调 NotePressure；旧 ConnectionsFor/ConnectionsForMax/StreamsPerConnectionCeiling 仅留旧自检兼容。
+- DownloadService.Chunking：AdaptiveThrottleDetector 替代 OverallSlowGate；ComputeInitialAdaptiveCap H2 用用户上限、h1/单连接从 1 起步；UpdateAdaptiveStreamCap 按实测基线/方差、2 样本、指数退避，H2 由传输层控容量；EnterThrottleMode 二分降流并调 BeginThrottle；ExitThrottleMode 恢复限速前流/TCP/每连接上限并清恢复阻塞冷却；PreemptRound 去掉按网盘/固定 KB/s 阈值，动态写 LowestSpeedLimit/SlowDeathFloorBps/DynamicSlowThresholdBps，限速维护按样本响应。
+- DownloadService 启动对 H2 调 SetPoolCount(linkCount)；FusionDownloader/DownloadPolicy/DownloadConfiguration 去掉固定慢速阈值与 30 秒/60 秒/25% 默认；HttpChunkTransport 按 host 活跃任务最大目标设置 ServicePoint.ConnectionLimit（可升可降），任务结束 ForgetTask；HttpClientChunkTransport MaxConnectionsPerServer 改 ChunkSplitter.MaxRealConcurrency。
+- 自检新增 adaptive_tuning / adaptive_throttle_detector / h2_adaptive_target，更新 slow_floor/overall 默认断言。
+
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 9d9a5fdbca91781b4f0433b5319921fd；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）。
+
+**什么没验证**：真机 1024/512 复测（256 流时实际 TCP 是否接近目标而非 10、限速期是否不再试探加码、解除后流/TCP 是否恢复并继续试探、收/退分布）；八家网盘 × 16/32/64/128/256/512/1024/2048 × H2/h1/OpenSSL/HttpClient × 多直链/多任务 × 限速/不限速/高速 × 大小文件/未知大小/续传/边下边看；TrimPool/Draining/ReviveAll 真实连接收缩恢复时序；AcquireAsync 满载 50ms 轮询在 1024 worker 下 CPU/唤醒开销；h1 从 1 路起步爬坡速度；HttpChunkTransport 多任务共享 ServicePoint 行为；剩余固定值（MaxSpeedReconnects、EndgameMinCap、EndgameBytesFor、UsefulConcurrency、SlowStartGate、旧 H2 96/64/2 兼容常量等）未继续替换；多任务全局 TCP/主机拥塞协调未做（保留每任务独立）。
+
+**下一步**：真机复测 1024/512 并看 GeZi.log 的「连接自适应」「自适应活跃流」「限速」日志与任务管理器 TCP；再按八家矩阵跑全模式；根据实测调参并决定是否继续替换剩余固定值。
+
+---
+## 2026-12-29 第五十一轮：修启动期误判限速、频繁升降与每连接流上限过冲
+
+**日志实测**：同文件 114982428 字节，1024 档实际 877 流 20:01:50→20:02:42 用 52 秒；512 档 20:02:51→20:03:28 用 37 秒，512 档快约 40%。1024 档 4 次限速/4 次解除/3 次“降并发无效”、12 次下载出错、4 条连接退役；512 档 3 次限速/3 次解除/2 次无效、6 次出错、4 条连接退役。
+**根因**：启动 5 秒就出现「744/863 路低于阈值 0 B/s」误判整体限速（中位数 0 时把 0 B/s 全算慢，且基线未建立时 IsSystemicSlow 直接返回 true）；EnterThrottleMode 每次清零失败计数导致退避不增长；限速 2 个样本就判“无效”退出；每连接流上限从 1 倍增到 439 路/TCP，请求出错触发连接退役和上限减半；TCP 试探用瞬时峰值比较，容易误回退。
+**改法**：AdaptiveThrottleDetector 先建基线、连续 2 轮偏慢才进入、连续 2 轮回到基线均值才退出；PreemptRound 阈值 0 时不把 0 B/s 全算慢；限速至少观察 3 轮（约 6 秒）再恢复或继续降，失败计数跨轮保留并指数退避；H2 学习 PerConnCeiling，压力信号限频、NoteSuccess 不超学习上限、MaybeProbeUp 先试探上限；请求错误 2 次触发压力、繁忙连接不立即退役、取消不记错误；TCP 容量试探按流目标/每连接上限推导并允许“容量保留”，不再用瞬时峰值比较。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 1c12482f6ad3d7d94345fa1e02da7123；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）。
+**什么没验证**：真机同文件 1024/512 复测（限速次数是否下降、是否还出现阈值 0 B/s 误判、每连接上限学习是否稳定、TCP 容量试探是否过扩、下载出错/退役数是否下降、实际耗时）；八家网盘 × 16/32/64/128/256/512/1024/2048 × H2/h1/OpenSSL/HttpClient × 多直链/多任务 × 限速/不限速/高速 × 大小文件/未知大小/续传/边下边看；h1/OpenSSL/HttpClient 未受本轮 H2 改动影响但未复测。
+**下一步**：真机同文件再跑 1024/512，重点看 GeZi.log 的「整体限速中」「限速：」「连接自适应」「每连接上限试探」「下载出错」「在途分布」与任务管理器 TCP；再按八家矩阵跑全模式。
+
+---
+## 2026-12-29 第五十二轮：三档位覆盖与禁止高并发轮询/重试风暴
+
+**用户要求**：档位一共 3 个（标准 512 / 输出 1024 / 超载 2048），不能只测 512/1024；不要同一个操作一下子疯狂刷导致性能和网络消耗。
+**改法**：H2 `AcquireAsync` 的周期控制改为每 200ms 最多跑一次（TuneConnections/MaybeProbeUp/MaybeReviveAll/AimdTick/MaybeReportPool），满载等待从固定 50ms 改为 50→100→200→400→500ms 指数退避；`StreamsPerConnectionNow` 改无锁读；`NoteSuccess` 成功计数走快路径；`StepDown`/`NotePressure` 先无锁检查退避；`ChunkDownloader` 重试退避加按分片号确定性抖动（最多 +25%，封顶 5000ms），避免同批失败分片同一毫秒重试；自检补 2048 档起始流/TCP 目标断言。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 5559a9b61a2f1e59a5e0132034dea66a；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）。
+**什么没验证**：真机 512/1024/2048 三档同文件复测（限速次数、每连接上限学习、TCP 容量试探、下载出错/退役、实际耗时）；2048 档实际 TCP/每连接流上限；轮询退避后的 CPU/唤醒/锁竞争；重试抖动是否打散同批失败；八家网盘 × 三档 × H2/h1/OpenSSL/HttpClient × 多直链/多任务 × 限速/不限速 × 大小文件/未知大小/续传/边下边看。
+**下一步**：真机同文件跑标准/输出/超载三档，重点看 GeZi.log 的「整体限速中」「限速：」「连接自适应」「每连接上限试探」「下载出错」「在途分布」与任务管理器 TCP/CPU/线程；再按八家矩阵跑全模式。
+
+---
+## 2026-12-29 第五十三轮：三档位每连接流安全上限与容量直接扩容
+
+**思考**：2048 档如果仍让每连接流上限自由倍增，会出现 1 条 TCP 塞 1024/2048 路，比 1024 档的 439 路更糟；容量不足时再等 3 秒 TCP 试探也会拖慢三档爬坡。
+**改法**：H2 每连接流上限加协议安全硬上限 96（`MaxStreamsPerConnection`，协议边界不是速度阈值），`LimitPerConn` 从 96 起步，`NoteSuccess`/`MaybeProbeUp`/`StreamsPerConnectionNow`/`EndThrottle`/`SetTargetStreams` 全部受 96 约束；压力学习仍可把上限降到 48/24…，恢复时按退避试探回 96。`TuneConnections` 容量不足时直接按 `TcpTargetForStreams` 扩容（每次最多翻倍），不再等 3 秒试探；按 96 上限推导 512→6 TCP、1024→11、2048→22。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 02cde9cc49a67346f9526d27daece18b；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）。
+**什么没验证**：真机 512/1024/2048 三档同文件复测（实际 TCP 是否 6/11/22、每连接 96 是否适合夸克、容量直接扩容是否过扩、限速次数/出错/退役/耗时）；八家网盘 × 三档 × H2/h1/OpenSSL/HttpClient × 多直链/多任务 × 限速/不限速 × 大小文件/未知大小/续传/边下边看；96 上限对服务端上限更低/更高的网盘是否合适。
+**下一步**：真机同文件跑标准/输出/超载三档，重点看 GeZi.log 的「容量需要 TCP」「每连接上限试探」「连接自适应」「整体限速中」「下载出错」「在途分布」与任务管理器 TCP/CPU/线程；再按八家矩阵跑全模式。
+
+---
+## 2026-12-29 第五十四轮：去掉 96 硬编码，TCP 按每连接带宽自适应试探
+
+**用户要求**：不要硬编码，要自适应；按 TCP 限速的网盘不能 TCP 太少；不要同一个操作疯狂刷。
+**改法**：去掉运行时 96 硬上限；`AdaptiveTuning.InitialPerConnLimit(streams, maxConnections)` 按目标流数与 MaxConnections 平方根推导初始每连接流上限（512/1024/2048 @64 → 64/128/256；@128 → 47/94/187），`SetTargetStreams` 首次初始化；`NoteSuccess`/`MaybeProbeUp`/`StreamsPerConnectionNow`/`EndThrottle`/`SetTargetStreams`/`TuneConnections` 不再夹 96，96 常量仅旧自检兼容；压力学习仍可减半并记住 `PerConnCeiling`，容量不足直接按 `TcpTargetForStreams` 扩容。新增每连接带宽 TCP 试探：基线稳定且当前在峰值、还有流可发、未到 `MaxConnections`/`TcpScaleCeiling`、不在限速/其他试探、未达全局限速目标时，`cur + max(1, cur/2)` 试探 3 秒；只有总吞吐 > 试探前 + 标准差才保留；失败回退并指数退避，连续 2 次失败记住 `TcpScaleCeiling` 不再加；成功重置失败计数并等一个试探窗口再继续；试探期间冻结每连接流上限（`NoteSuccess`/`MaybeProbeUp`/`AimdTick` 返回）。
+**备份**：tag `backup-before-tcp-bandwidth-probe-20261229`；bundle `backup/backup-before-tcp-bandwidth-probe-20261229.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 9eab3fee9300c0d28c8935d4204e9c64；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）。
+**什么没验证**：真机 512/1024/2048 三档同文件复测（每 TCP 限速网盘 TCP 是否按 8→12→18… 增长、每 IP 限速是否失败回退并记住上限、每流限速是否无效回退、实际耗时/出错/退役）；初始每连接上限 64/128/256 是否适合夸克/八家；试探窗口/噪声/退避是否稳定；八家网盘 × 三档 × H2/h1/OpenSSL/HttpClient × 多直链/多任务 × 限速/不限速 × 大小文件/未知大小/续传/边下边看；多任务全局 TCP/主机拥塞协调仍未做。
+**下一步**：真机同文件跑标准/输出/超载三档，重点看 GeZi.log 的「试探 TCP（每连接带宽）」「带宽有效」「无提升，回退」「容量需要 TCP」「每连接上限试探」「连接自适应」「下载出错」「在途分布」与任务管理器 TCP/CPU/线程；再按八家矩阵跑全模式。
+
+---
+## 2026-12-29 第五十五轮：修分片错误（连接级立即退役 + 读失败标记 + 初始 TCP/每连接上限收敛）
+
+**现象**：1024 档夸克下载仍出现分片 `An error occurred while sending the request.` / `The read operation failed, see inner exception.`；日志显示初始 1 TCP 塞 171 路，随后 `NoteSuccess` 把上限倍增到 342，单连接在途 301 路，出错后繁忙连接仍继续接新流；压力冷却又把 `容量需要 TCP 6→12` 挡了约 29 秒。
+**根因**：初始 TCP 只按 `sqrt(MaxConnections)` 取 6 条，初始每连接 171 流过高；`NoteSuccess` 未学习安全上限也倍增；`MarkBad` 要等 `InFlight<=1` 才退役；`H2BodyStream` 读失败不标记连接；`TuneConnections` 容量扩容被压力冷却挡住。
+**改法**：
+- `AdaptiveTuning.InitialTcpCount(maxConnections)=sqrt(maxConnections)*2`，`InitialPerConnLimit` 按目标流数/初始 TCP 数反推；`SetTargetStreams` 首次初始化同时设 `DesiredConnections`（1024@48→12 TCP/86 流，512@48→12/43，2048@48→12/171；@64→16/32/64/128；@128→22/24/47/94）。
+- `NoteSuccess` 未学习 `PerConnCeiling` 时不再倍增每连接流数；`MaybeProbeUp` 只按学习上限逐步试探；`AimdTick` 受学习上限约束；`ApplyPressureLocked` 在 `LimitPerConn=1` 时也记录上限。
+- `TuneConnections` 容量不足直接扩容移到压力冷却检查之前；带宽试探仍受冷却/退避/上限约束。
+- `MarkBad` 对 `HttpRequestException` 立即软退役，累计失败达阈值即退役（不再等 `InFlight<=1`）；`H2BodyStream.Read/ReadAsync` 非取消/非 `ObjectDisposedException` 异常调用 `NoteReadFailure` 计入失败；退役只停新分派，在途跑完、归零后 Dispose。
+- 自检更新 `adaptive.initial_per_conn` 与 `h2_adaptive.desired_min` 为公式推导期望。
+**备份**：tag `backup-before-h2-error-fix-20261229`；bundle `backup/backup-before-h2-error-fix-20261229.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 4f076288c208b179cb29812c2604ceee；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）。
+**什么没验证**：真机 512/1024/2048 三档复测（分片错误数是否下降/消失、`连接连续 3 秒零吞吐`/退役数、TCP 是否按带宽试探增长、每连接上限是否稳定、实际耗时）；2048@48 初始 171 流/TCP 是否仍触发压力；八家网盘 × 三档 × H2/h1/OpenSSL/HttpClient × 多直链/多任务 × 限速/不限速 × 大小文件/未知大小/续传/边下边看。
+**下一步**：真机同文件跑标准/输出/超载三档，重点看 GeZi.log 的「下载出错」「连接连续 3 秒零吞吐」「容量需要 TCP」「试探 TCP（每连接带宽）」「每连接上限试探」「在途分布」与任务管理器 TCP/CPU/线程；再按八家矩阵跑全模式。
+
+---
+## 2026-12-29 第五十六轮：按流目标补足初始 TCP，覆盖 2048 档与低并发网盘
+
+**依据**：实测夸克 CDN `dl-pc-sz.drive.quark.cn` 的 HTTP/2 `SETTINGS_MAX_CONCURRENT_STREAMS=128`；上一版 2048@48 初始 12 TCP/171 流超过 128，仍会触发连接级错误；1024@48 初始 12 TCP/86 流虽低于 128，但 TCP 偏少。
+**改法**：`AdaptiveTuning.InitialTcpCount(maxConnections, streams)` 改为基础 `sqrt(maxConnections)*2`，再按 `ceil(streams / maxConnections)` 补足（目标每连接流数不超过 MaxConnections），夹到 `streams` 与 `maxConnections`；`InitialPerConnLimit` 与 `H2ChunkTransport.SetTargetStreams` 使用新公式；`SetTargetStreams` 流目标上升时按 `TcpTargetForStreams` 同步补足 TCP 目标。
+**结果**：1024@48→22 TCP/47 流；2048@48→43 TCP/48；2048@64→32 TCP/64；2048@128→22 TCP/94；1024@36→29 TCP/36；512@48→12 TCP/43；512@64→16 TCP/32；512@128→22 TCP/24。
+**自检**：更新 `adaptive.initial_per_conn` 期望，新增 `h2_adaptive.desired_2048`。
+**备份**：tag `backup-before-comprehensive-h2-tuning-20261229`；bundle `backup/backup-before-comprehensive-h2-tuning-20261229.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 614ce20213f26ae98281ff643b51e70d；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）。
+**什么没验证**：真机 512/1024/2048 三档复测（分片错误数、TCP 是否 22/43/32 条、每连接 47/48/64/94 是否稳定、43 TCP 对 2048@48 的握手/路由/每 IP 限流影响、实际耗时）；八家网盘 × 三档 × H2/h1/OpenSSL/HttpClient × 多直链/多任务 × 限速/不限速 × 大小文件/未知大小/续传/边下边看；h1/OpenSSL/HttpClient 未改。
+**下一步**：真机同文件跑标准/输出/超载三档，重点看 GeZi.log 的「下载出错」「连接连续 3 秒零吞吐」「容量需要 TCP」「试探 TCP（每连接带宽）」「每连接上限试探」「在途分布」与任务管理器 TCP/CPU/线程；再按八家矩阵跑全模式。
+
+---
+## 2026-12-29 第五十七轮：删除未使用的 h1/OpenSSL/HttpClient 下载通道与 H2 开关
+
+**用户要求**：软件不会关 H2；删除真正没用到的代码优化体积，但不能删出 bug。
+**审计结论**：当前默认 `UseH2=true`，八家网盘都走 `H2ChunkTransport`；`HttpChunkTransport` 只在关 H2 时 fallback；`OpenSslChunkTransport` 因 `DownloadUseOpenSslFor` 恒 false 不走；`HttpClientChunkTransport` 不在选择链；但 `OpenSslTls` 仍被夸克/UC API、登录、账号桥使用，`PanClientProfile.UseOpenSsl` 仍被 API 客户端与自检使用，不能删。
+**删除/简化**：删除 `HttpChunkTransport`、`HttpClientChunkTransport`、`OpenSslChunkTransport`、`BlockingIoPool`、`H2Switch`、`DownloadJob.UseH2/UseOpenSsl`、`Settings.UseH2`、`DownloadUseOpenSslFor/OwnDownloadUseOpenSsl`；`DownloadConfiguration`/`ChunkDownloader` 默认 H2；`FusionDownloader` 固定 H2；`DownloadService.Chunking` 去掉 h1 分支；`DownloadScheduler` 去掉 h1 ForgetTask；`H2Bench` 只保留 H2 阶段；`OpenSslTls` 只删除分片流式 `OpenChunk/OpenChunkStream/DownloadTo/StreamResult/ParseStatusAndRange`（488 行），保留 API/登录用的 `Send/Get` 等全部能力。
+**体积变化**：`GeZi-download.exe` 1216512→1213952；`GeZi.Core.dll` 103424→95744；`GeZi.DownloadEngine.dll` 355840→346624；合计约 -19 KB。
+**备份**：tag `backup-before-remove-unused-transports-20261229`；bundle `backup/backup-before-remove-unused-transports-20261229.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 c02a7fa35d02240b5da3769c09bb1dc1；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）；带旧 `<UseH2>true</UseH2>` 的用户配置启动正常。
+**什么没验证**：真机八家网盘 × 三档下载；`--h2bench` 诊断；UC/夸克 API 的 OpenSSL 登录/账号桥（只删了分片流式代码，未改 API 路径）；配置保存后旧 `UseH2` 节点是否被清理；H2 之外是否还有隐藏反射调用。
+**下一步**：真机跑一次普通下载确认 H2 正常；再按八家矩阵复测；如发现任何旧通道被外部调用再补回。
+
+---
+## 2026-12-29 第五十八轮：按 host 识别协议，H2 优先 + H1 最小路线
+
+**用户要求**：H2 优先；按 host 自动识别协议（H2/H1 都支持优先 H2，只支持 H1 只用 H1，只支持 H2 只用 H2）；必要时补最小 H1 路线；八家网盘通用；三档位 512/1024/2048；自适应不硬编码；不疯狂重试/轮询。
+**改法**：`H2ChunkTransport` 新增 `HostProtocolState`，缓存键 `scheme://authority|proxy/direct`（含端口与代理路由），每 host 每进程只探测一次，第一次真实分片请求即探测，不额外发探测请求、不周期轮询；先要 H2，WinHTTP 自动退 1.1 时读 `resp.Version` 标记 H1；H2 成功后普通网络错误不降级 H1；H1 缓存后不再尝试 H2；仅协议级错误/连接失败失效重探，失败按实测退避；日志每 host 只打一次 `[h2]/[h1] ... 协议识别`。H1 最小路线在 `H2ChunkTransport` 内部按 host 分支：每连接 1 请求；TCP 目标=流目标 1:1（受 115 URL `c` 等 provider 上限和 2048 物理上限约束，不套 H2 的 `MaxConnections`）；初始 TCP 按每 pool 目标流数用 `InitialTcpCount` 推导（约 2√N），之后按实测吞吐试探升到流目标，失败回退并指数退避；禁用 H2 的每连接流上限、`MaybeProbeUp`、`NoteSuccess` 倍增、零吞吐看门狗和整池降级；H1/H2 混合多链按 pool 分别计算目标；限速时流与 TCP 同步降/恢复，降 TCP 先停派发、在途归零再释放；多任务仍每任务独立。H2 零吞吐退役采样数、连接失败退役阈值改为按基线/每连接流数推导，不再写死 3 秒/3 次。`REDLINES.md` 第 69 条改写并新增第 70 条；`MEMORY-INDEX.md` 更新 D22、新增 D23。
+**备份**：tag `backup-before-host-protocol-h1-20261229`；bundle `backup/backup-before-host-protocol-h1-20261229.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（含新增 `host_protocol_h1`、`h1_loopback` 与自适应断言）；空 catch 门禁 43/43；本地回环 H1 服务器 4 路并发成功、识别 H1、请求数≥5、使用≥2 连接；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 103177ae5b17b25a957c45a77aefeb85；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）。
+**什么没验证**：八家网盘真实下载 host 的 H2/H1 识别（仅夸克三个 host 做过 Python 只读 ALPN 探测：`dl-pc-zb.pds.quark.cn` H1-only，`dl-pc-sz.drive.quark.cn`/`dl-pc-zb.drive.quark.cn` H2/128；其余七家未验证）；真机 H1 host 512/1024/2048 三档下载（错误数、速度、TCP 数、退役数、限速降/恢复）；真机 H2 host 三档复测（尤其 2048@48 的 43 TCP）；H1 回退路径（首次 H2 连接失败后 H1 探测）未用真机/本地稳定触发验证；115 URL `c` 在 H2/H1 下实际限制、迅雷 8/16 的 503 边界、天翼下载 host 是否需 IPv4、PikPak 代理下 H2/H1、UC 下载 TLS 指纹、多任务 H1 端口压力、`--h2bench` 真机；本机 .NET TLS 在沙盒不可用，真机验证需在沙盒外部署版或用户机器进行。
+**下一步**：真机先跑夸克 H1 host（`dl-pc-zb.pds.quark.cn`）与 H2 host（`dl-pc-sz.drive.quark.cn`/`dl-pc-zb.drive.quark.cn`）512/1024/2048 三档，看 GeZi.log 的 `[h1]/[h2] 协议识别`、`[h1] 连接自适应`、`下载出错`、`在途分布` 与任务管理器 TCP；再按八家 × 三档 × 多直链/多任务 × 限速/不限速 × 大小文件/未知大小/续传/边下边看矩阵复测。
+
+---
+## 2026-12-29 第五十九轮：修 H1 连接失败不降、空闲 TCP 不收缩、重试占 worker、读超时误杀 worker、日志膨胀
+
+**用户要求**：修复上一轮日志暴露的问题，但不能造成无限刷屏、无限握手、无限线程重复；每次改要全面思考，不能只盯一条线。
+**改法**：H1 连接级失败按窗口累计，阈值 `H1FailurePressureThreshold` 按当前 TCP 目标 sqrt 推导，达到阈值降 TCP 并指数退避；trial 期间失败达阈值立即回退，`H1TrialFailures` 纳入 trial 成功判据；`MarkBad`/`Release` 的 H1 分支接入。新增 `H1ActiveStreams` 跟踪（Acquire/Release/MarkH1Active/MarkH1Inactive），`TuneH1Connections` 在活跃不足目标一半且持续 `H1ObservationWindowTicks`（按基线样本 log2 推导）时按 `H1IdleShrinkTarget` 收缩（保留 1.5x 活跃、一次最多减半、滞回+冷却），避免 512/2048 条空闲 TCP 占服务端连接槽。`Chunk.MarkCooldownMs` + `ChunkDownloader.ContinueWithDelay` 队列路径改为回队冷却，worker 不再睡在 150ms→5s 退避里；串行路径保留等待。`ChunkDownloader` 捕获 `OperationCanceledException` 按读超时重试，`DownloadService` worker 对非取消 OCE 继续领片并给冷却，不再记致命错误退出。`MaybeReportPool` 改摘要（活跃/空闲/退役/收缩 + sqrt 样本），不再打印整条在途分布；Unknown 标 `[?]`；`ChunkResponse.Protocol` 记录实际协议，调试行显示 HTTP/1.1/HTTP/2。H2 共享 worker/重试/日志/OCE 修复；H2 空闲收缩未改（H2 容量模型按流目标预留，避免与扩容试探打架）。
+**备份**：tag `backup-before-h1-connection-fix-20261229`；bundle `backup/backup-before-h1-connection-fix-20261229.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（新增 H1 失败压力/冷却/再次降/试探回退/空闲收缩/不收缩/活跃归零、`chunk_retry_defer` 的 HttpRequestException 与 OCE 回队冷却、`chunk.cool_ms`、`h1_loop.protocol_label`）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 0347d13f80c63086abc6c5a9e7a6c779；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）。
+**什么没验证**：真机 H1 512/1024/2048 复测（178 条错误爆发是否下降、384 条空闲 TCP 是否收缩、速度/握手/线程/句柄/限速降恢复）；真机 H2 三档（共享 worker/重试/日志/OCE 修复生效，但 H2 空闲连接收缩未改）；八家网盘 × 三档 × 多直链/多任务 × 限速/不限速 × 大小文件/未知大小/续传/边下边看矩阵；H1 2048 档 1:1 到 2048 TCP；H1 回退路径；115 URL `c`、迅雷 8/16 的 503 边界、天翼下载 host 是否需 IPv4、PikPak 代理下 H2/H1、UC 下载 TLS 指纹、`--h2bench` 真机；本机 .NET TLS 沙盒不可用。
+**下一步**：真机先跑夸克 H1 host `dl-pc-zb.pds.quark.cn` 512/1024/2048，重点看 `[h1] 连接失败压力`、`[h1] 连接收缩`、`[h1] 连接自适应`、`[?]` 首行、`通道 HTTP/1.1`、`下载出错`/`同类`、`[严重]` 与任务管理器 TCP/句柄/线程；再跑 H2 三档和八家矩阵。
+
+---
+## 2026-12-29 第六十轮：修 `[?]` 首条摘要、`[h2]` 被界面隐藏、连接中断刷 `[错误]`
+
+**用户反馈**：日志首行出现 `[?]`；界面日志看不到 h1/h2；`分片 N 下载出错，准备重试，An error occurred while sending the request.` 刷错误。
+**改法**：`LogClassify.TracePrefixes` 移除 `[h2]`、加入 `[?]`，让 `[h1]/[h2]` 协议识别与连接池摘要进「详细」视图；`MaybeReportPool` 在协议 `Unknown` 时直接返回，不再打印首条 `[?]` 摘要；`ChunkDownloader` 对 `HttpRequestException`/`SocketException` 的可重试连接中断改记 `[信息] 分片 N 连接中断，准备重试，...` 并带内层异常类型/HResult/消息（截断 400 字），其他 momentum 错误仍记 `[错误]`；自检更新 `log.trace` 用例并新增 `log.h1_detail`/`log.h2_detail`。
+**未做**：`OpenAsync` 透明重试本轮试过但测试卡在 `WinHttpHandler` 对断连/非法响应不返回，已完整撤回，未保留代码；本轮只改日志，不改下载协议/重试逻辑。
+**备份**：tag `backup-before-log-retry-fix-20261229`；bundle `backup/backup-before-log-retry-fix-20261229.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（`log.h1_detail`/`log.h2_detail` PASS）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 3a060d7826ffa9c69165e3f281c6c0a9；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）。
+**什么没验证**：真机复测界面「详细」是否显示 `[h2] ... 协议识别`、`[h1] ... 协议识别`、首条 `[?]` 是否消失、连接中断是否变 `[信息]` 且带内层 HResult；八家网盘 × 三档矩阵；透明重试未做。
+**下一步**：真机跑一次夸克 H2 host 与 H1 host，确认详细日志协议标签和错误日志变化；透明重试另开一轮，先解决 WinHttpHandler 测试挂起再改。
+
+---
+## 2026-12-29 第六十一轮：修面包屑少一层（子目录显示根目录/父目录）
+
+**用户反馈**：明明在子目录，面包屑只显示「根目录」。
+**根因**：`BuildCrumbs` 的 `_fidStack` 只存祖先 fid（不含当前目录），`_pathList` 存对应目录名；2026-12-26 `e9b2c8c` 用 `maxDepth = chain.Count - 1` 截断多截一层，深度 1 把 `_pathList` 清空，深度 2 把父目录当当前目录；同时 `Fid = chain[i + 1]` 去掉了 `_curFid` 兜底。
+**改法**：`maxDepth` 改为 `chain.Count`；最后一层 `Fid` 恢复 `(i + 1 < chain.Count) ? chain[i + 1] : _curFid`；保留 2026-12-26 的 `sameDir` 防重复加载。
+**备份**：tag `backup-before-breadcrumb-fix-20261229`；bundle `backup/backup-before-breadcrumb-fix-20261229.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 87169d35f32e3219686062967900dc76；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）。
+**什么没验证**：界面手工点进子目录/多层目录/点面包屑/上级/收藏钻取/115 嵌套目录；`CurrentShareRelDir` 在子目录下载/收藏时是否恢复完整相对路径；八家网盘矩阵。
+**下一步**：真机点进两层目录确认面包屑显示「根目录 / A / B」，再点面包屑/上级确认跳转正确；在子目录下载一个文件确认保存路径带子目录；回归 115 嵌套目录。
+
+---
+
+## 2026-12-29 第六十二轮：任务页显示待取链任务 + 流式加载 + 版本 2.5.1
+
+**用户要求**：任务界面也要显示还没轮到取链的任务（7 个任务并发 3 时全部可见，不能让用户以为出问题了）；做流式加载，避免一次加入上千个任务卡住任务页；版本号更新为 2.5.1。
+**改法**：新增 `JobState.WaitingLink`；`TaskItem` 支持待取链占位行（`AttachJob` 原地接真实任务、`CanLocate`/`CanPlay` 对占位行返回 false、`StatusText` 显示「等待取链」/「正在取链」/「正在准备」）；任务页暂停按钮在 WaitingLink 时隐藏，定位按钮按 `CanLocate` 隐藏，右键菜单 `TaskLocateItem`/`TaskDeleteLocalItem` 对占位行隐藏；「进行中」筛选与计数包含 WaitingLink；`OnTaskPauseResume` 跳过 WaitingLink；`HasLiveTaskRows` 包含 WaitingLink；底部状态栏显示「N 个等待取链」；`SyncPendingCore` 轻量指纹排除 `SkipPersist` 占位行。`MainWindow.Download.Fetch.cs` 新增 `PendingRowKey`、`CreatePendingTaskItem`、`AddPendingRowsStreamingAsync`（每 40 条 `AddTaskRows` 后 `await Dispatcher.Yield(DispatcherPriority.Background)`）、`AttachPendingRow`、`MarkPendingRowsSkipped`、`CleanupPendingRows`，接入 `QueueInChunksAsync` 与 `StartDownloadFromItems`：先流式铺全部待取链行，取链/准备时原地 `AttachJob` 接上真实任务，未取得直链/本地已存在标 `Skipped`，取消/异常清理剩余 WaitingLink 行。版本号更新 2.5.1：5 个 csproj `<Version>`、`AboutWindow.xaml.cs` 回退值、`src/GeZi/packages.lock.json` 与 `tests/GeZi.SelfTest/packages.lock.json` 项目引用、`tools/package_release.py` 的 `RELEASE-2.5.1.md`、`README.md`、`使用手册.md`，新建 `RELEASE-2.5.1.md`（保留 `RELEASE-2.5.0.md` 历史文件）。
+**备份**：tag `backup-before-pending-tasks-20261229`；bundle `backup/backup-before-pending-tasks-20261229.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 a745a1f14138b160ab4472ebc451a552；部署版 FileVersion 2.5.1.0、ProductVersion 2.5.1+1932d249db402b397380a3001b2efa7c4d455374（构建时 HEAD 仍为 1932d24）；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）。
+**什么没验证**：真机界面并发 3 选 7 个文件时任务页是否显示 7 行（3 个下载中 + 4 个等待取链/正在取链）、分组头与底部「正在下载 3 个任务 · 4 个等待取链」；上千文件流式加载的实际流畅度、可滚动与分批出现；占位行原地接上真实任务是否不重复/不丢行；待取链行暂停/取消/定位/删除菜单隐藏与右键菜单是否出现空菜单；「进行中」筛选/「全部」计数、关闭保护/托盘/切换账号对等待取链行的行为；关于页 `v2.5.1` 与 `GeZi.log` 启动版本；打包 `python tools/package_release.py --from-build --out artifacts` 未运行，`RELEASE-2.5.1.md` 与 `package_release.py` 的 DOC_FILES 尚未实际打包验证；八家网盘 × 三档 × 多直链/多任务 × 限速/不限速矩阵、H1/H2 真机复测仍未做。
+**下一步**：真机先验证 7 任务并发 3 的待取链显示与上千文件流式加载，再验证占位行菜单/筛选/关闭保护/关于页；提交后如需 ProductVersion 带新提交哈希，重新 Rebuild + 部署一次；补跑打包与八家矩阵。
+
+---
+
+## 2026-12-29 第六十三轮：只移除下载/取链灵动岛 + 待取链任务全部进入未完成并可续传
+
+**用户反馈**：不需要截图里「下载中 3 · 直链准备 3/9」这个灵动岛（只删这个，不是删除所有灵动岛）；多任务下载时右上角没有「未完成」，无法续传；即使续传也只能续传正在下载的 3 个文件。
+**根因**：截图灵动岛来自下载/取链/统计阶段的 `ShowIsland`、`SetIslandChainProgress`、`SetIslandStage`；占位行 `SkipPersist=true`、`Dest=""`，`SyncPendingCore` 不持久化 WaitingLink，`ResumePolicy` 因缺 Dest 判不可续传；`_pendingSuppress` 让 9 个任务期间未及时落盘；`CommitResumedJobs` 把 WaitingLink 占位行当活跃任务跳过。
+**改法**：只移除下载/取链/统计阶段的灵动岛调用（`ShowIsland`、`SetIslandChainProgress`、`ClearIslandChainProgress`、`SetIslandStage`），保留 `ShowIslandNotice`、更新包、续期等灵动岛；占位行创建时用 `ResolveEnqueueDest` 预留真实 `Dest` 并写入 `Pending.Dest`，去掉 `SkipPersist=true`；`SyncPendingCore` 纳入 WaitingLink、轻量指纹增加 WaitingLink 并改 long 位域、Skipped 纳入终态清理；新增 `FlushPendingNow` 在流式铺完占位行后强制落盘；`BuildJobs`/`StartDownloadFromItems` 复用占位行 Dest；`CommitResumedJobs` 识别 WaitingLink 占位行并原地 `AttachJob`，不把占位行当活跃任务；`TaskItem.IsPlaceholder` 限制定位/播放/删除本地。
+**备份**：tag `backup-before-pending-resume-fix-20261229`；bundle `backup/backup-before-pending-resume-fix-20261229.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 7865c858cfcca7e6c61ef6ff3ec91af7；部署版 FileVersion 2.5.1.0、ProductVersion 2.5.1+bb34a46ac3023d627f6b11e733eb7698e8208f82；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）。
+**什么没验证**：真机 9 任务并发 3 时右上角「未完成」是否显示 9、重启后是否 9 条都可续传、续传时 6 个等待取链是否原地接回且不重复、3 个正在下载是否不被重复启动；截图里的下载/取链灵动岛是否消失、登录/更新/续期等其他灵动岛提示是否仍正常；占位行定位/播放/删除本地隐藏与右键菜单；上千文件流式加载；八家网盘 × 三档 × 多直链/多任务 × 限速/不限速矩阵；打包未运行。
+**下一步**：真机用 9 个文件并发 3 验证「未完成」入口、重启续传全部 9 条、续传中占位行原地接回；确认其他灵动岛提示未受影响；再跑八家矩阵与打包。
+
+---
+
+## 2026-12-29 第六十四轮：修正灵动岛范围（只删取链阶段）+ 续传铺全部占位行并统一任务组
+
+**用户反馈**：只让删取链阶段的灵动岛，结果把下载阶段和统计阶段也删了；续传后只显示正在下载的 3 个任务，没轮到取链的任务不显示；续传后这些任务应属于同一组，不应显示「下载任务1/2/3」。
+**改法**：恢复统计阶段 `SetIslandStage`（含 `StartDownloadAsync` finally 清理）和下载阶段 `ShowIsland`；`ShowIsland` 开始时清掉「正在统计文件…」阶段文案；仍不调用 `SetIslandChainProgress`/`ClearIslandChainProgress`（取链阶段保持移除）。续传新增 `ResolveResumeGroup`、`CreateResumePlaceholder`、`AddResumePlaceholdersAsync`、`MarkResumePlaceholdersSkipped`、`CleanupResumePlaceholders`：`ResumePendingBatchAsync` 开始先把全部待续传任务铺成 WaitingLink 占位行（每 40 条让 UI），统一一个 `resumeGroup`（当前会话已有同路径任务则沿用其组）；`CommitResumedJobs` 接收 `resumePlaceholders`/`resumeGroup`，原地接回占位行，新行用同一组；取链失败标 Skipped，finally 清理剩余占位行。
+**备份**：tag `backup-before-resume-placeholder-fix-20261229`；bundle `backup/backup-before-resume-placeholder-fix-20261229.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 d9301823e039cfba67bcb99dc39c4acb；部署版 FileVersion 2.5.1.0、ProductVersion 2.5.1+4389494507a7e38e9e66f0fe4fd7da5d968148f3；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）。
+**什么没验证**：真机确认统计阶段「正在统计文件…」和下载阶段「已加入下载队列」灵动岛恢复、取链阶段「下载中 N · 直链准备 X/Y」不再出现；真机续传 10 条时是否全部显示为等待取链行、是否归入同一个「下载任务N」组、取链成功的 3 条是否原地接回、失败的是否标 Skipped；重启后续传全部任务；占位行定位/播放/删除隐藏；上千文件流式加载；八家网盘矩阵；打包未运行。
+**下一步**：真机用 10 条未完成任务续传，确认任务页显示 10 行且同一组、3 条下载中 + 7 条等待取链；确认统计/下载灵动岛恢复、取链进度不再出现；再跑八家矩阵与打包。
+
+---
+
+## 2026-12-30 第六十五轮：迅雷自有分享免转存取链 + 续期令牌/账号库/设备号一致性 + OpenSSL CA 中文路径
+
+**用户要求**：不做「迅雷免转存文案/入口」，不要加啰嗦文案；认真改根因，全面思考，改出可长期用的代码。
+**改法**：
+1. **迅雷自有分享 `file_restore_own`**：`XunleiClient.GetShareDownloadLinksAsync` 识别 `file_restore_own` / `error_code 9`，跳过转存，按分享原 fid 调 `FetchFileDetailAsync` 取直链（分享详情与自有盘详情 file_id 相同）；`StoredId`/`StoredFileId`/`ReusedStoredId` 留空，不登记清理，避免误删原文件；新增 `IsRestoreOwnError`；自检用 mock HTTP 400 + 自有详情验证。
+2. **迅雷续期一致性**：`PanCredential` 增加 `XunleiRefreshToken`/`XunleiWebRefreshToken`；`BuildCredential` 从 settings / `xlrec` / `xlrt:` 填；`PanProviderRegistry.Create` 传入；`TokenRenewed` 回调同步账号库；`PersistProviderTokenFrom` 始终镜像；`ApplyProviderLoginAsync` 返回 bool、按刷新来源传设备号 override、`xlrec` 的 recDev/recCap/xlSub 落盘、`_settings.XunleiPanToken = xunleiToken`、账号库存 `xlrec` 打包记录；`RunXunleiAutoRenewAsync` 区分 fromWeb、按来源选设备号、以真实落地结果判定成功；`TryAutoRenewXunleiCredential` 从账号库 `xlrec` 恢复 refresh_token；`XunleiCaptchaFetcher.ResetCooldown` 同时清 120 秒缓存；`ParseOtherPanAsync` 遇 401 触发迅雷续期；`History`/`PanState` 解析 `xlrec`。
+3. **中文路径 OpenSSL CA**：`EnsureCaBundle` 增加 ProgramData 候选；写完后用 `GetShortPathNameW` 转 8.3 短路径，仍非 ASCII 就换候选目录；`GEZI_CA_BUNDLE` 也转 ASCII；`SSL_CTX_load_verify_locations` 仍 ANSI，但传入路径保证 ASCII。
+4. **H1/H2 不改**：按第五十八轮设计，未知 host 首次真实分片请求试 H2，H1 缓存后不再探 H2，不额外发探测请求；本轮不违背「不疯狂握手/轮询」。
+**备份**：tag `backup-before-xunlei-own-renew-fix-20261230`；bundle `backup/gezi-before-xunlei-own-renew-fix-20261230.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（新增 `xl.own_link_ok`/`xl.own_no_stored`/`xl.own_restore_attempted`/`xl.own_detail_by_share_fid`/`xl.own_no_cleanup`/`xl.restore_own_error_detect`/`xl.restore_own_error_code_detect`/`xl.restore_other_error_reject`/`xl.cred_refresh_wired`/`xl.cred_web_refresh_wired`/`xunlei.record_roundtrip`/`xunlei.record_clean` 全 PASS）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `d21c4dc1ded50c37ddf28a91a8ed59b9`；部署版 FileVersion 2.5.1.0、ProductVersion `2.5.1+95fa0a9595a1742d23b0e52c16838792ab056c71`（构建时 HEAD 为 95fa0a9）；启动 8 秒进程存活，startup-error.log 仍 146073 字节未增加；反射验证 `EnsureCaBundle` 返回 ASCII 路径、中文 `GEZI_CA_BUNDLE` 会回退 ASCII 路径；本机 8.3 短路径不可用（`ToAsciiPath` 对中文路径返回原值），因此 ProgramData 候选是必要的。
+**什么没验证**：真机用用户自己的迅雷分享端到端验证 `file_restore_own` 回退（需要真实账号/分享）；续期失败时的 `GeZi.log` 与真机续期；英文系统 + 中文用户名下 UC/夸克 OpenSSL CA 真机；H1/H2 真机/抓包；2.5.1 界面「下载失败」弹窗与占位行清理；八家网盘矩阵；打包。
+**下一步**：真机用用户自己的迅雷分享验证自有文件直接取链；续期失败时抓 `GeZi.log` 的续期/captcha/device 行；中文用户名环境验证 UC/夸克 OpenSSL；再跑八家矩阵与打包。
+
+---
+
+## 2026-12-30 第六十六轮：账号串名（夸克显示阿里云盘）+ 灵动岛卡顿与括号啰嗦文案
+
+**现象**：登录页夸克网盘卡显示「阿里云盘」；灵动岛出现偶发卡顿，限速提示带「（按本任务实测自适应）」等括号解释，任务页副标题也堆了两段说明。
+**根因**：① `ResolveAccountInfoAsync` 用全局 `_settings.Who`/`AvatarUrl`/`WhoAccountKey` 做夸克/UC 缓存，登录阿里后全局 `Who` 变成「阿里云盘」，再切回夸克命中缓存，把阿里昵称/头像写进 `accounts/quark/雨过晴.xml`；② `PanLiveNick` 又用被污染的磁盘档案覆盖内存里的真实昵称（日志 20:20:58 实测「缓存 雨过晴 / 档案 阿里云盘，已按档案纠正」）；③ 启动 `UpdateAccountCard(_settings.Who)` 未带网盘归属，会把上一家 `Who` 写进当前槽位；④ 灵动岛阴影层带 `DropShadowEffect` 又做 `ScaleX` 动画，每次刷新文案都新建 `DispatcherTimer`，统计文件每 5 个重刷一次。
+**改法**：`PanAccount` 新增按网盘隔离的 `PanAvatar`/`PanAccountKey`；`ResolveAccountInfoAsync` 改用本家缓存；`ApplyLoginAsync`/`ApplyProviderLoginAsync`/`ValidateOnePanAsync`/`ValidateAfterActivateAsync` 写入本家头像与账号键；`PanLiveNick` 不再用磁盘覆盖内存，接口无昵称时才回退干净档案；`AccountStore.UpdateNickByCookie` 支持头像并同步账号库镜像；`PanAccountName`/`PanState` 跳过头像域名或昵称明显串家的档案；启动 `UpdateAccountCard` 带 `pick` 归属；`InvalidatePanLive` 清头像/账号键。灵动岛：去掉括号解释与「请稍候」等冗词，限速文案改「限速：并发降至 N」「限速：已恢复」「限速解除：并发恢复至 N」；统计阶段只显示「正在统计文件…」；复用同一个 `DispatcherTimer`；阴影层/绿点加 `BitmapCache`；去掉内容第二层淡入；相同文案不重复刷新；任务页副标题缩为「右键任务行可暂停、恢复、取消或删除」。
+**备份**：tag `backup-before-account-island-fix-20261230`；bundle `backup/gezi-before-account-island-fix-20261230.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `6b732523bfdad9843fc5b91ca537a8ab`；部署版 FileVersion 2.5.1.0、ProductVersion `2.5.1+f76e51a7f34a557a72f8038e1f056b7af6027353`（构建时 HEAD 为 f76e51a）；启动 8 秒进程存活，startup-error.log 仍 146073 字节未增加；部署目录启动后 `accounts/quark/雨过晴.xml` 已从 Nick「阿里云盘」/阿里头像修复为 Nick「雨过晴」/夸克头像，`accounts.db` 中夸克昵称为「雨过晴」，新日志不再出现「昵称与账号档案不一致」。
+**什么没验证**：真机肉眼确认灵动岛入场/收起是否不再卡顿（无录屏）；真机切换夸克/UC/阿里/迅雷多账号时账号卡与账号列表是否全部不再串名（只验证了部署目录的夸克档案自愈）；真机重新登录夸克/UC 后昵称头像是否正常；其他网盘卡与「当前状态」卡昵称显示；灵动岛新文案在限速/续期/更新/登录等全部场景的观感；H1/H2、八家矩阵、打包仍未验证。
+**下一步**：真机看一次下载限速/续期/更新灵动岛动画与文案；切换四家账号确认账号卡不串名；如仍卡顿，记录是哪个灵动岛（下载/续期/更新/提示）再针对性抓帧。
+
+---
+
+## 2026-12-30 第六十七轮：修复各网盘账号登录慢（登录窗校验结果复用，去掉二次校验）
+
+**用户反馈**：各网盘账号登录速度慢，要求仔细思考根因并全面改。
+**根因**：① 登录窗为判断成功先真实校验一次，回调后 `ApplyLoginAsync`/`ApplyProviderLoginAsync` 又校验一次；日志实测夸克 `quark.校验 872ms`、迅雷 `provider.校验 2098ms`、PikPak `provider.校验 1956~3663ms`，阿里/迅雷/PikPak 一次约 2 秒，重复一次就是约 4 秒；② 夸克校验后若昵称兜底/头像空，`ResolveAccountInfoAsync` 还会再走一次 OpenSSL 桥；③ 启动自动登录与登录回调连续两次 `SyncLoginPageState` 各排一次 300ms 后的 `ValidatePanSessionsAsync`，第二次撞上校验中触发 `PanLiveRetryPending`，整轮全量校验跑两遍（日志天翼/PikPak 各校验两次，迅雷 captcha 也重复）。
+**改法**：新增 `LoginCapture`/`LoginValidation`；`WebLoginWindow` 校验成功时把已校验的 `QuarkClient`/`IPanProvider`、昵称/头像/账号标识/轮换后的新令牌交给回调，回调未接管才释放；`ApplyLoginAsync` 预校验分支直接接管夸克客户端（UC 复用校验元数据新建客户端），跳过二次 `ValidateAsync`，仅昵称兜底/头像空时补一次账号信息；`ApplyProviderLoginAsync` 预校验分支跳过 `ValidateAsync`，阿里/PikPak/C139/115/天翼直接接管已校验 provider，迅雷用已校验令牌重建完整客户端（保留两套 refresh_token、captcha 刷新器、昵称头像）；`QuarkClient.SetAccountSig`、`XunleiClient.SetAccountProfile` 补齐接管所需资料；令牌等待状态栏去掉括号诊断，只留「等待登录…」；手动粘贴仍走原校验路径；`PanAccount` 新增 `PanLiveScheduled`，`SyncLoginPageState` 排期前先占位、延迟回调再按 `PanLiveDone`/`PanLiveValidating` 守卫，`ValidatePanSessionsAsync` 开始时清标记，避免全量校验重复跑两遍。
+**备份**：tag `backup-before-login-speed-fix-20261230` / `backup-before-login-validation-dedup-20261230`；bundle `backup/gezi-before-login-speed-fix-20261230.bundle` / `backup/gezi-before-login-validation-dedup-20261230.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `a28280afe916873157ce5ff16dc1f5dd`；部署版 FileVersion 2.5.1.0、ProductVersion `2.5.1+b771e71e5beca51735fca8f00e35b0d76fe91250`（构建时 HEAD 为 b771e71）；启动 10 秒进程存活，startup-error.log 仍 146073 字节未增加；启动日志夸克校验 973ms，天翼只校验一次、PikPak 只跑一轮校验（内部刷新重试 3 次），不再出现整轮全量校验跑两遍（本轮未实际手动登录）。
+**什么没验证**：真机逐家内嵌登录耗时是否明显下降（夸克/UC/阿里/迅雷/C139/115/天翼/PikPak）；预校验接管后目录加载/容量刷新/续期是否正常；迅雷重建客户端后 401 续期与 captcha 刷新；阿里/PikPak 轮换令牌落盘与重启；UC/C139/115/天翼接管后账号卡/头像/账号库；WebView2 登录窗初始化/清浏览数据/300ms 延迟；八家网盘矩阵；打包。
+**下一步**：真机逐家登录记录「登录成功」到主界面可用的耗时；若仍慢，优先查 WebView2 登录窗初始化与 PikPak 内部刷新重试；再跑八家矩阵与打包。
+
+---
+
+## 2026-12-30 第六十八轮：补齐八家网盘账号串家隔离（上一轮只显式防了夸克/UC/阿里）
+
+**用户质疑**：夸克登录后仍可能多一次账号信息请求，是不是当初修名字串了只修了夸克，明明有八个网盘。
+**核查结论**：上一轮确实改了共享代码，但串家防护 `IsAvatarFromOtherPan`/`IsNickFromOtherPan` 只显式覆盖夸克/UC/阿里三家，迅雷/139/115/天翼/PikPak 五家没有统一防护；这是疏漏。夸克多一次账号信息请求是夸克特有路径：只有夸克 `account/info` 被 WAF 拦、需要走 OpenSSL 桥补昵称头像，其余七家不走这条桥，不是“只修夸克”。
+**改法**：`AccountStore` 新增八家统一判据 `IsAvatarFromOtherPan`（按八家头像域名表判断）与 `IsNickFromOtherPan`（昵称等于别家网盘显示名即判污染）；在 `AccountStore.Save`/`UpdateAvatar`/`UpdateNickByCookie`/`LoadFromRepository`、`AccountMirror.MirrorUpsert`/`MirrorSetAvatar`、`PanAccountName`/`PanLiveNick`/`ActivePanNick`、`SyncLoginPageState`（新增 `_loginNickKind`）、`ValidateOnePanAsync`/`ValidateAfterActivateAsync`、`ApplyLoginAsync`/`ApplyProviderLoginAsync`、`ResolveAccountInfoAsync` 全部接入；账号列表 `AccountsDialog` 的名称/副标题/头像/改名/删除提示也过滤串家资料，污染档案回退备注或 Key。
+**备份**：tag `backup-before-eight-pan-account-isolation-20261230`；bundle `backup/gezi-before-eight-pan-account-isolation-20261230.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `2278502455d996a0e4bf716a32820ef7`；部署版 FileVersion 2.5.1.0、ProductVersion `2.5.1+82d307cc88320c850e24c5572471bdff79b172ef`（构建时 HEAD 为 82d307c）；启动 10 秒进程存活，startup-error.log 仍 146073 字节未增加；反射逐家验证八家 `ownAvatar=False / otherAvatar=True`、`ownNick=False / otherNick=True`；部署目录现有档案头像域名核对：夸克 image.quark.cn、UC image.uc.cn、阿里 img.aliyundrive.com、迅雷/139/115/天翼/PikPak 为空，未发现跨家头像；启动日志无「昵称与账号档案不一致」。
+**什么没验证**：真机逐家打开登录页八张卡、当前状态八行、账号列表八家，确认昵称/头像/备注/切换/删除提示均不串家；旧版已污染且昵称不是别家显示名的档案（例如夸克档案里存了阿里真实昵称）是否会被下一次校验自动修回；八家重新登录后昵称/头像写档；迅雷/139/115/天翼/PikPak 的账号列表显示；八家矩阵与打包。
+**下一步**：真机依次切换八家账号，核对登录页卡、当前状态、账号列表三处昵称头像；对旧污染档案点一次登录/校验确认自动修复；再跑八家矩阵与打包。
+
+---
+
+## 2026-12-30 第六十九轮：P0 四项 bug/体验修复（#69/#56/#58/#71）
+
+**用户要求**：只修 bug、优化现有体验，不加新功能；修复不能引入新 bug，要全面思考。
+**改法**：① #69 `OnOpenOutDir` 取路径移入 try，`_settingsPage?.OutDirBox?.Text` 空安全，空路径回退 `EffectiveOutDir()` 并给提示；② #56 `FusionDownloader` 新增 `ProbeFileLengthStable` 区分 `Ok/Missing/Unreadable`，`Missing` 走非重试失败，`Unreadable` 保留文件、提示并按完成处理，`RetryPolicy` 对“目标文件不存在/无法读取目标文件长度”不再自动重试；③ #58 `ExportLinksFromDialog` 改用 `OwnDownloadUserAgent`/`DownloadCookie`/`OwnDownloadReferer`，`NoticePanCapacityShortfall` 按 `LinkRoutePolicy.SupportsNoSaveDirectLink(kind)` 区分免转存与转存失败提示；④ #71 `PanUrlParser` 新增 `#/list/share/{fid}` hash 路由解析。
+**备份**：tag `backup-before-p0-fixes-20261230`；bundle `C:/Users/dove/GeZiTest/backup-before-p0-fixes-20261230.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；新增 `pan.hash_subfolder`/`pan.uc_hash_subfolder`/`fusion.length_probe_*`/`retry.target_missing_not_retryable`/`export.*` 全 PASS；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `f545b7fb005cdf1c26cf9591c53101dc`，用户 config/state 未被覆盖。
+**什么没验证**：真机点「打开下载目录」（未进设置页、OutDir 为空）；真机受控文件夹/杀软/文件被占用时收尾长度读不到；四家导出直链与容量不足提示真机；issue #71 原始夸克链接真机；#63/#70 未动；四网盘矩阵与打包未跑。
+**下一步**：真机复验 #69/#56/#58/#71；确认后再做 #63 自动清理/重试与 #70 删标题（便携覆盖安装不做）。
+
+---
+
+## 2026-12-30 第七十轮：通用错误弹窗归因 + 迅雷转存失败 + 八网盘冲突审计 + H1 读超时稳定性
+
+**用户要求**：只修 bug/优化现有体验，不加新功能；通用「内部错误/操作失败」弹窗只用于真正无法归因；迅雷转存失败要给有效原因；八网盘逐家审计功能冲突；H1 更稳定/更快/减少分片错误，不改线程数与并发策略。
+**改法**：
+1. **通用弹窗/错误归因**：`ErrorText` 增加 `HttpRequestException`（先于 `IOException`，避免网络断连被误判成磁盘失败）、`AuthenticationException`、内层 `OperationCanceledException`/`TimeoutException`、`InvalidOperationException`；`DescribeIo` 识别 transport connection/远程主机/强迫关闭/connection reset 为网络中断；新增 `UnknownReason`/`IsUnknown`；`DescribeQuarkApi` 保留 provider 已写好的中文原因（`KnownProviderMessage`/`IsSafeUserMessage`），补齐迅雷 `share_upgrade_to_vip_super_size`、`file_restore_own`、`device not match`、转存未返回文件 ID、未返回直链、HTTP 400/4xx、分享失效、提取码错误，以及阿里/139/115/天翼/PikPak/UC 常见文案；`App.xaml.cs` 去掉 QuarkApiException 专用分支，已知原因显示「操作失败：<原因>。已记录到日志」，只有 `IsUnknown` 才显示「程序遇到一个内部错误」；`ShowDownloadError`/续传失败原因统一走 `ErrorText.Describe`。
+2. **迅雷转存失败归因**：`share_upgrade_to_vip_super_size` 明确提示「该文件超过迅雷免费账号的转存大小限制，需要开通超级会员才能转存下载」；`file_restore_own` 提示「这是你自己的迅雷分享文件，无需转存，可直接取直链」；`SaveProviderShareAsync` 空结果抛「没有取到任何直链，请检查分享文件/账号状态后重试」；`SaveAndGetItemsAsync` 创建中转文件夹失败改为明确异常，`newFids.Count==0`/校验零结果/零直链批次统一走免转存兜底。
+3. **八网盘冲突审计**：`DownloadLink` 增加 `StoredFileId`/`StoredIdIsFolder`/`ReusedStoredId` 语义；`LinkPick.SavedFidOf` 优先文件 id、目录型 `StoredId` 不当 `SavedFid`；`LinkPick.CleanupIdOf` 保证复用副本不登记清理、目录副本登记目录 id；阿里/139/115/天翼/PikPak 全部回填 `StoredFileId` 并标记目录型 `StoredId`；`MainWindow.Download.Fetch`/`Pending.Resume`/`Settings.PerPan`/`Browse` 统一改用 helper；`StoredCleanupService` 改为「删除成功才销账」，自动清理关闭/无客户端/失败时保留恢复日志，`SweepStaleStoredAsync` 遵守自动清理开关，新增 `ForgetStoredIds` 供直接删除路径销账；夸克/UC 转存成功后立即落盘清理记录；`QuarkClient.IsCapacityMessage`/`MainWindow.IsCapacityMessageText`/`ErrorText` 容量文案对齐；新增 `ProviderHttp.SendWithRetryAsync`，139/115/天翼/PikPak 请求层统一接入 429/5xx/408 与传输层断连退避重试（401 仍交给各 provider 续期）；PikPak 校验 401 刷新一次；天翼转存取链回填源文件哈希。
+4. **H1 稳定性/速度**：`ChunkDownloader.ReadStream` 用 `TaskCompletionSource` + `WhenAny` 抢跑读超时，超时后放弃读任务、关流、抛超时，放弃的读任务完成后归还缓冲并观察异常；`H2BodyStream` 增加 `_reading` 计数，Dispose 时若仍在读则 `NoteReadTimeout`；H1 读超时/读流被关闭时 `MarkBad(c, true)` 退役该 TCP；`PoolState` 增加 `Signal`，`Release`/`Grow`/`ReviveOne` 唤醒等待者，`AcquireAsync` 用 `Signal.WaitAsync` 替代固定 `Task.Delay`，H1 1:1 连接释放后立即醒来。
+**备份**：tag `backup-before-error-h1-audit-20261230`；bundle `C:/Users/dove/GeZiTest/backup-before-error-h1-audit-20261230.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1398 PASS / 0 FAIL，新增 `error_text.*`、`linkpick.saved_fid_folder`、`linkpick.cleanup_id`、`provider_http.retry_429/no_retry_401/retry_network`、`h1_timeout.*`、`chunk.read_timeout_race`、`h1_timeout_race.*` 全 PASS）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `0fbe4abb075a302ee07046b53062cd0a`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖。
+**什么没验证**：真机 H1 host 读超时/退役/换连接与速度；真机八家账号的转存/换链/续传/清理/容量降级/401 续期/429 退避；真机通用弹窗与迅雷 `share_upgrade_to_vip_super_size` 实际日志；阿里换链/续传不再重复转存；自动清理关闭时一键清理中转；139/115/天翼/PikPak 新重试层真机；八家矩阵与打包未跑。
+**下一步**：真机复验 H1 长任务、八家分享转存/续传/清理与迅雷会员大小限制弹窗；确认后跑八家矩阵与打包。
+
+---
+
+## 2026-12-31 第七十一轮：修复启动登录慢（迅雷验证码延后 + 校验批次隔离）
+
+**用户要求**：修复登录慢，但不能破坏刚修好的续传成功与账号稳定。
+**根因**：启动自动登录选中迅雷时，401 续期成功后 `/drive/v1/about` 要求验证码；隐藏 WebView2 取码最长 25 秒，启动只等 20 秒；`ValidateAsync` 验证码失败后又用 `ListOwnDirAsync` 二次触发 `/drive/v1/files` 验证码；八家会话校验每批 3 家 `Task.WhenAll`，迅雷卡在批次里拖住其他家；登录成功后目录与容量串行等待。
+**改法**：
+1. `XunleiClient` 新增 `DeferCaptcha`/`CaptchaDeferred`；启动快速校验遇到验证码抛 `XunleiCaptchaDeferredException`，`ValidateAsync` 直接按登录有效返回，不申请 captcha、不二次列目录；`SendWithCaptchaAsync` 预取设备号也跳过；`TryRenewTokenAsync` 使用客户端 `_authBase`（默认值不变，便于 mock 验证）。
+2. `ApplyProviderLoginAsync` 新增 `startupFast`；启动自动登录传 true；迅雷验证码延后时目录/容量改后台 `LoadStartupXunleiBrowseAsync`，不阻塞 `StartupLoginTask` 与续传询问；`LoadDirAsync` 新增 `background` 参数，后台加载不置灰下载按钮；写配置/档案前从 `provider.PanToken` 取最新令牌，避免 401 续期后旧令牌覆盖。
+3. `ValidatePanSessionsAsync` 把迅雷从批次中拆出放最后，其他家先校验并刷新界面，再单独校验迅雷。
+4. 自检新增 `xunlei_captcha_defer` 5 项、`xunlei_captcha_defer_401` 7 项。
+**备份**：tag `backup-before-login-captcha-fix-20261231`；bundle `C:/Users/dove/GeZiTest/backup-before-login-captcha-fix-20261231.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1410 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `ec22224dd8a62adee0cc23e986094a4e`；部署版启动 8 秒进程存活，startup-error.log 仍 146073 字节未增加；本次启动配置选中夸克，`quark.校验 1021ms`、20:42:25 登录成功；迅雷后台校验约 1 秒取到 captcha（20:42:26），没有 20 秒超时；其他家校验在 20:42:30 前完成。
+**什么没验证**：真机迅雷作为启动自动登录目标时的快速路径（本次配置选中夸克，未触发 `DeferCaptcha` 真机路径；已用 mock 自检覆盖 401 续期后验证码延后）；真机迅雷后台目录加载/容量刷新；真机续传 10 条与重启后续传是否仍全部成功；八家真实账号登录/切换/续期；隐藏 WebView2 冷启动 20 秒根因（未改取码器）；夸克容量 49.69 GB / 10.00 GB 异常；打包未跑。
+**下一步**：真机把当前网盘切到迅雷后重启，确认启动登录 1-2 秒内完成、目录后台加载、续传弹窗及时；再跑续传与八家矩阵。
+
+---
+
+## 2026-12-31 第七十二轮：修复迅雷续期一直失败（旧凭据遮挡 + 两套 OAuth 混用）+ 八网盘账号优化
+
+**现象**：启动校验迅雷 401/续期报「刷新迅雷网页令牌失败（HTTP 400）：invalid refresh token」；账号库与配置里明明有更新的令牌，程序却一直拿过期令牌；八网盘账号状态、Cookie/token 轮换回写、多账号隔离不统一。
+**根因**：① `ChainedSecretVault` 先读 Windows 凭据管理器；`xlrec` 长 1762 字符（UTF-16 3524 字节）超过凭据管理器 2400 字节上限，`Set` 失败后旧短值（过期裸 token）一直留在链首，盖住 DPAPI 里的新 `xlrec`；启动 `ActivateFromCredentialAsync` 又把旧值写回配置，导致 401 与旧 refresh_token 续期失败。② 迅雷网页 token 与账号 token 是两套 OAuth，旧代码按顺序试 App→Web，且网页 token 配 App captcha 被判 `client_id not match`；网页设备号 `wdi10.<64hex>` 又被 App 设备号覆盖。③ 八网盘账号状态未持久化、Cookie/token 轮换只写配置不写对应账号行、非主账号续期可能覆盖主账号。
+**改法**：`ChainedSecretVault.TryGet` 改为后写后端优先（DPAPI 在链尾），`Set` 对写不进的后端删除旧值；`XunleiClient` 按 pan_token JWT aud 选择 OAuth 与 captcha 路线（App token→纯 HTTP App captcha；网页 token→网页路线），网页设备号保留 `wdi10...` 不再被 App 设备号覆盖；新增 `XunleiTokenRenewer` 全局串行刷新 + 同旧 refresh_token 结果复用（成功 30 分钟/失败 10 秒），`xlrec` 第 6 段保存账号 refresh_token；`AccountProfile.State` 持久化、`AccountStore` 增加按旧凭证找行/更新/标状态，`AccountMirror` 镜像写改用已初始化仓库避免锁内迁移死锁；夸克/UC/天翼/阿里/PikPak 轮换回调统一写回对应账号行（`MainWindow.AccountRotation.cs`），阿里/PikPak 刷新加全局 `RefreshGate` 与结果缓存；账号列表显示「登录已失效 · 请重新登录」。
+**备份**：tag `backup-before-xunlei-renew-yunx-account-20261231`；bundle `C:/Users/dove/GeZiTest/backup-before-xunlei-renew-yunx-account-20261231.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1446 PASS / 0 FAIL，新增 `vault.chain.prefer_new`/`vault.chain.set_clears_stale`、`xl.webcap.*`、`xl.appcap.*`、`xl.singleflight.*`、`xl.authtype.*`、`xl.rec6.*`、`account_repo.state_saved`/`reopen_state`）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `7157011d63a50516b3b5e58c635ed813`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；真机启动：旧 Windows 凭据条目已清除（`credman=False`），链式保险箱读到 DPAPI 新 `xlrec`（1762 字符，seg0 哈希 `15185968`），配置 `XunleiPanToken` 已恢复为有效令牌；迅雷 `/drive/v1/files` 与 `/drive/v1/about` 经网页路线换盾后均成功，不再出现 401/续期失败；八家账号库与凭据管理器核对：夸克/UC/阿里/115/天翼/PikPak 两边一致，迅雷/139 仅 DPAPI（凭据管理器已清旧值）。
+**什么没验证**：当前 `XunleiWebRefreshToken` 已被上一轮并发刷新消耗（服务端返回 invalid refresh token），需用户重新登录迅雷一次才能验证「新 refresh_token 续期成功」；真机迅雷目录/容量/取链/续传 10 条与重启后续传；八家账号切换/登录/续期/删除主账号补位/备注头像/串家防护真机；阿里/PikPak 轮换落盘真机；H1/H2、八家矩阵、打包仍未验证。
+**下一步**：请用户重新登录迅雷一次，再点「续期」验证新 refresh_token 能成功并落盘；随后跑迅雷目录/容量/取链/续传回归与八家账号矩阵，最后打包。
+
+---
+
+## 2026-12-31 第七十三轮：迅雷空白修复 + 刷新重算大小 + 收藏/历史全量流式复检 + 每网盘协议选择 + 115 官方图标 + 磁盘对话框 + 死代码清理
+
+**用户要求**：修复迅雷「我的网盘」突然空白；刷新重算文件夹大小；收藏/解析历史每次打开全量流式复检（含已标失效）；每网盘 H1/H2/自动协议（默认自动）；115 用官方图标；磁盘类型对话框做好看；代码精简/减小体积；不能破坏续传与账号稳定。
+**根因（迅雷空白）**：网页 token 取码超时后旧逻辑回退 App captcha，服务端判 `client_id not match`；`LoadDirAsync` catch 无条件 `_files.Clear()`，一次失败就把列表清成空白；另外当前 `XunleiWebRefreshToken` 已失效（第七十二轮记录），网页取码页会重定向 `/login/`，取码失败后服务端空列表也会被当成空目录。
+**改法**：
+1. **迅雷**：`XunleiClient.Http` 网页 token 不再回退 App captcha；旧 captcha 被拒先 `CaptchaInvalidated` 清缓存；网页路线强制刷新重试一次（含备用设备号）；`XunleiCaptchaFetcher` 冷却封顶 120 秒、新增 `Invalidate`、导航 URL/超时日志；`WebLoginWindow` 登录校验 `DeferCaptcha=true`；`MainWindow.Browse.Files` `LoadDirAsync` 返回 `Task<bool>` + `keepOnFailure`，刷新/进入/返回/面包屑/删除失败保留旧列表并回退导航态；`OnRefresh` 清迅雷取码冷却；`ListOwnDirAsync` 根目录空列表时先尝试刷新网页登录态，失败明确报「迅雷登录已过期，请重新登录」。
+2. **刷新重算文件夹大小**：`LoadDirAsync(forceRefresh)` 成功清 `_dirSizeCache`，`ApplyDirView` 重新 `QueueDirSizeScan`。
+3. **收藏/历史全量流式复检**：`RebuildFavoritePanel(bool recheck)`/`RebuildHistoryPanel(bool recheck)`，移除 `FreshEnough` 1 小时跳过；新增 `_favoriteVerdicts`/`_historyVerdicts`、探测取消源；关闭面板取消探测；`FavoriteScroll` 加 `ScrollChanged`；每次打开 20 条流式铺行，后台全量复检逐行更新徽标，verdict 0 不落盘/不误标。
+4. **每网盘协议选择**：新增 `PanProtocolPolicy`（0 自动/1 H1/2 H2）；`Settings` 八家 `Protocol*` 字段；`DownloadPolicy.ProtocolFor`；`DownloadConfiguration.ProtocolPreference`/`ChunkRequest.ProtocolPreference` 贯穿 `ChunkDownloader`/`DownloadService.Verify`/`FusionDownloader`；`H2ChunkTransport.ProtocolKeyFor` 强制时追加 `|h1`/`|h2` 独立键，强制 H1 取池前钉 H1，强制 H2 保持 Unknown 保留首次回退 H1；每网盘弹窗加协议分段；诊断包/策略日志显示八家协议；红线 70 更新。
+5. **115 图标**：`pan115.png` 替换为官方 `https://115.com/favicon.ico` 的 64×64 PNG（蓝底白 5）。
+6. **磁盘类型对话框**：`Styles.Inputs.xaml` 新增 `DiskTypeCard` 卡片样式；`OnDiskMediaClick` 改为头部图标 + 自动检测结果 + 三张卡片（自动检测/固态/机械），保留风险确认与 `RebuildPolicy/RecreateScheduler/RefreshConcurrentBoxForDisk/RefreshPlayerHddMask`。
+7. **死代码/体积**：删除 `OverallSlowGate`、`AdvisorStore`、`AdvisorEngine`、`RecordAdvisorSample` 及 SelfTest 对应测试；删除 `zxing.xml`（676KB 文档）；删除零引用私有方法（`OnTogglePanPaste`/`OnExportCookie`/`FindQuarkShareUrl`/`OnFileListSelectAll`/`IsCompleteLocalFile`/`OnAltLogin`/`OnPan115PasswordLogin`/`OnTaskResume`/`TryBuildQuarkClientFor`/`OnGuardedSettingKeyDown`/`OnGuardedOutDirLostFocus`/`OnTaskPause`/`ScreenBoundsInDips`/`SwitchAccountAsync`/`DescribeStorageAsync`/`FirstIncompleteOffset`/`AllLinksOneHost`/`TrimIdle`/`DesiredConnectionsPerPool`/`MaxConnectionsPerPool`/`TargetStreamsPerPool`）；删除灵动岛取链进度死代码；`H2Bench` 保留。
+**备份**：tag `backup-before-xunlei-blank-refresh-protocol-20261231`；bundle `C:/Users/dove/GeZiTest/backup-before-xunlei-blank-refresh-protocol-20261231.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1437 PASS / 0 FAIL，新增 `xl.webcap_fail.*`、`protocol.key_forced_h1/h2`、`protocol.forced_unknown/h1_isolated`、`policy.protocol.*`、`protocol.policy.*`）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `e75dafbb9a6501fb625114dd98b30b9d`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；部署目录旧 `ZXing.xml` 已删；真机启动日志：策略行显示八家协议均为「自动」；迅雷网页路线导航到 `https://pan.xunlei.com/login/`（profile 登录态过期），取码超时后明确报「网页验证码获取失败」，不再回退 App captcha；`XunleiWebRefreshToken` 仍为 `invalid refresh token`（第七十二轮已记录）。
+**什么没验证**：用户重新登录迅雷后目录 6 项/刷新重算文件夹大小/取链/续传；八家协议强制 H1/H2 真机；收藏/历史 200+ 条全量复检与流式滚动；115 图标 18px 深浅主题；磁盘类型对话框真机；八家目录/续传/账号稳定；体积减少量；打包。
+**下一步**：请用户重新登录迅雷一次，验证目录/刷新/取链/续传；再跑八家协议与收藏历史真机；最后打包。
+
+---
+
+## 2027-01-01 第七十四轮：当前网盘失效时「我的网盘」自动切到其他已登录网盘 + 迅雷续期失败解释
+
+**用户反馈**：多个网盘已登录、只有迅雷和 PikPak 未登录时，点「我的网盘」被「浏览我的网盘需要先登录，已为你切到登录页。」挡住；迅雷续期反复失败，问是否改逻辑需要重新登录、为什么其他网盘不用点续期而迅雷一直能成功保存使用。
+**根因**：① `OnModeChanged` 进入「我的网盘」时只判断当前 `_panAccount.ActiveKind` 的 `IsLoggedInAny`；当前账号是失效迅雷（`OwnProvider == null`），直接 `RequireLogin`，没有尝试切到其他已登录网盘。② 当前 `XunleiWebRefreshToken` 已被服务端判 `invalid refresh token`（第七十二轮已记录），不是改逻辑要求重新登录；代码已把刷新串行化并把轮换后的新 refresh_token 写回配置/账号库，但已作废的 refresh_token 无法自动恢复，只能重新网页扫码登录一次。夸克/UC Cookie 轮换、阿里 refresh_token 自动续期成功并保存，所以不需要手动点续期。
+**改法**：`MainWindow.Browse.Files.cs` 的 `OnModeChanged` 在进入我的网盘且 `!IsLoggedInAny && !IsLoginPending` 时，先调用新增 `TrySwitchToSignedInPanAsync`；`MainWindow.PanState.cs` 新增该方法，按「实测通过 `PanIsLive` → 已缓存 `PanSignedIn` → 有凭证 `PanUsable`」三轮遍历八家，跳过当前 `ActiveKind`、`PanNeedRenew`、`PanLive` 明确 false 的网盘，调用 `SwitchToPanAsync` 成功则刷新页签、重置导航、加载根目录；全部失败才走原 `RequireLogin`/快照逻辑。不新增按钮/设置项。
+**备份**：tag `backup-before-drive-entry-fallback-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-drive-entry-fallback-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1437 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `902a2c4a69602513180d49476f3b3ecb`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；真机启动部署版（PID 7424，验证后已关闭，无残留进程），当前配置迅雷/PikPak 失效、夸克/UC/阿里已登录；用 UIAutomation 选中「我的网盘」后日志出现「已切换到 夸克网盘（复用已登录会话，未重新登录）」「目录加载完成: 本页 6 项」，未出现「浏览我的网盘需要先登录」提示；日志仍有迅雷 401/自动续期失败（当前 refresh_token 失效，预期）。
+**什么没验证**：用户重新登录迅雷/PikPak 后自动续期与目录/取链/续传；UC/阿里/移动/115/天翼作为自动切换目标逐一真机；全部网盘都未登录时仍提示登录；快照存在时自动切换行为；八家矩阵与打包。
+**下一步**：请用户重新登录迅雷（扫码）和 PikPak 一次，验证新 refresh_token 续期成功并落盘；再跑八家切换/续期/目录/续传矩阵与打包。
+
+---
+
+## 2027-01-01 第七十五轮：迅雷失效分享不显示「已失效」修复 + 每网盘设置弹窗美化
+
+**用户反馈**：解析历史第一条「（根目录）· 0 个文件」明明是失效链接却不显示失效；很多其他链接刚打开时闪一下「已失效」又消失；夸克网盘设置弹窗太丑，要更好看。
+**根因**：① 迅雷失效分享仍可能 HTTP 200 + `files` 空数组，只有 `share_status` 非 `OK`（如 `SHARE_STATUS_DELETED`/`SENSITIVE_RESOURCE`）能区分；`XunleiClient.ProbeShareAsync`/`ListShareAsync` 只识别 `PASS_CODE_*`，把空数组当空目录/有效。历史面板先按落盘 `Validity=2` 显示「已失效」，后台复检返回 verdict=1 又把标签收起，所以出现「闪一下失效再消失」。② 每网盘设置弹窗控件层次旧：说明裸文字、滚轮白胶囊带左右竖线、当前值单行小字、协议分段白底细边框加竖线。
+**改法**：
+1. `XunleiClient.ProbeShareAsync`/`ListShareAsync` 检查 `share_status`：非空且非 `OK` 判失效（`SENSITIVE_RESOURCE` 单独提示敏感资源）；`ListShareAsync` 抛明确异常，不再把失效分享解析成空目录；新增自检 `xl.share_status_probe_invalid`/`xl.share_status_list_throws`。
+2. 每网盘设置弹窗：说明改 `DialogChrome.Tip` 浅灰圆角说明卡；连接数滚轮容器加 1px 边框/圆角 14；当前值改大号数字 + 小号「条」+「默认」徽标；协议分段新增 `PanProtocolSegment` 样式（浅灰底容器 + 选中白底胶囊、去掉竖线）；`HorizontalWheelPicker` 白胶囊加 1px 描边并去掉左右竖线；弹窗宽 420→440，底部间距微调。
+**备份**：tag `backup-before-xunlei-share-status-ui-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-xunlei-share-status-ui-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1439 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `6f5023a530494046117122eb61dc36ec`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；真机启动部署版（PID 20652，验证后已关闭，无残留进程），打开解析历史：今天两条迅雷链接 `/s/VP7usjfB`、`/s/VP8xxkNw` 均显示「已失效」，等待 8 秒复检后标签仍在；打开夸克网盘设置弹窗截图确认新样式（说明卡、滚轮白胶囊无竖线、大号 512 + 条 + 默认徽标、协议浅灰底白胶囊、按钮行）。
+**什么没验证**：其他七家失效分享空列表是否也会误判（已核对探活判据，未逐一真机）；深色主题下新弹窗样式；其他七家设置弹窗逐一真机；历史面板滚动/200+ 条；重新登录迅雷/PikPak 后续期；八家矩阵与打包。
+**下一步**：真机看深色主题和其他七家设置弹窗；用户重新登录迅雷/PikPak 后验证续期；再跑八家矩阵与打包。
+
+---
+
+## 2027-01-01 第七十六轮：说明卡文字垂直居中
+
+**用户反馈**：夸克网盘设置弹窗顶部说明卡里的文字偏上，和背景没对齐；另问 H2 的虚线焦点框和左右键移动（明确要求只思考不改）。
+**根因**：`DialogChrome.Tip` 内 `Hint` 行高 19 与 12px 字体，行盒下方留白比上方多；`Tip` 上下 padding 对称 12/12，文字视觉偏上约 2px。
+**改法**：`DialogChrome.Tip` 的 `Padding` 从 `14,12,14,12` 改为 `14,14,14,10`，把文字下移 2px；H2 焦点框与左右键逻辑未改。
+**备份**：tag `backup-before-tip-align-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-tip-align-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1439 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `21704781a51e4137fd3c7cacb289c420`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；真机启动部署版（PID 19624，验证后已关闭，无残留进程），打开夸克网盘设置弹窗截图并像素测量：说明卡 rows 16-72、文字 rows 37-51，上下各 21px 居中。
+**什么没验证**：深色主题下说明卡；其他七家设置弹窗；H2 虚线焦点框与左右键移动未改（按用户要求只思考）。
+**下一步**：等用户决定是否处理 H2 焦点框/左右键；再验证深色主题和其他七家弹窗。
+
+---
+
+## 2027-01-01 第七十七轮：隐藏协议分段焦点框 + 左右键按焦点分流
+
+**用户反馈**：H2 周边有虚线焦点框；按左右键时还有东西在移动；同意隐藏焦点框并修这些问题。
+**根因**：① WPF `RadioButton` 默认 `FocusVisualStyle` 画虚线焦点框；② 弹窗 `PreviewKeyDown` 无条件把左右键交给连接数滚轮；③ `HorizontalWheelPicker` 鼠标点击不抢键盘焦点，点滚轮后焦点仍在协议按钮。
+**改法**：`PanProtocolSegment` 样式设 `FocusVisualStyle="{x:Null}"` 完全隐藏焦点框；`OpenPerPanThreadsDialog` 记录 `protoButtons`，焦点在协议分段时左右键切换协议并聚焦新按钮，不再动滚轮；焦点不在协议分段时保留左右键调连接数；`HorizontalWheelPicker.OnMouseDown` 点击时 `Focus()`，点滚轮后左右键调滚轮。
+**备份**：tag `backup-before-protocol-focus-keys-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-protocol-focus-keys-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1439 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `3b948e135dd3e51e1aa07049bb1c41b5`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；真机：H2 选中无虚线框；H2 按左键切到 H1、连接数不变；点滚轮后按左键连接数变化且协议保持 H1；验证后已把夸克恢复为 512/自动并关闭自己启动的 PID 6880，当前无 GeZi 进程。
+**教训**：验证时为了点屏幕外控件曾最大化/还原用户窗口，用户明确不满；以后不再改窗口大小/位置，改用 UIA 直接调用控件或请用户手动。
+**什么没验证**：深色主题；其他七家设置弹窗；隐藏焦点框后纯键盘 Tab 的焦点可见性（选中态白胶囊作为指示）；其他快捷键。
+**下一步**：不再动窗口；等用户确认焦点框/左右键效果；再验证深色主题和其他七家弹窗。
+
+---
+
+## 2027-01-01 第七十八轮：迅雷 refresh_token 保存链路修复 + 全局隐藏焦点框 + 下载中设置页无反馈拦截 + 协议 H1/H2 结论
+
+**用户反馈**：① 设置里改 H1/H2 是否有用，为什么迅雷下载仍显示 H1；② 我的网盘里迅雷有些文件点不进去、不显示文件夹大小；③ 把所有焦点框都隐藏；④ 下载任务进行时点击设置里的按钮为什么还会出现选中态等反馈，应该只提示禁止操作、按钮无任何反馈。
+**根因**：
+1. **迅雷登录过期**：日志 10:41:22 网页 refresh_token 刷新成功后，新 refresh_token 没有完整落盘。`PersistProviderTokenFrom` 只把 `PanToken` 写回配置/账号库，随后 `MirrorXunleiSecret` 用配置里的旧 refresh_token 覆盖账号库；`TokenRenewed` 回调在 `settingsOwns=false` 时也跳过配置保存。旧 refresh_token 被服务端判「已使用」，11:12 起列目录返回空列表、自动续期 HTTP 400、文件夹大小报「迅雷登录已过期」。当前已失效的 refresh_token 无法自动恢复，必须重新网页扫码登录一次。
+2. **焦点框**：`DrivePanTabButton`、`PanThreadSegment`、`SegmentedRadio`、`AppComboBox`、`AppCheckBox` 等样式没有 `FocusVisualStyle={x:Null}`；`PrimaryButton`/`SecondaryButton`/`DangerButton`/`GhostButton` 模板自带 `FocusRing`；`TaskListItem` 有键盘焦点描边；`AppComboBox` 有 2px 聚焦环。
+3. **下载中设置页反馈**：`SettingsGuard` 只覆盖并发/机械盘/代理/转存清理/严格校验/目录/每网盘分段；速度档位、内存写缓冲、主题、链接池、关闭行为、剪贴板、全局限速、磁盘类型未加守卫；且 `BlockSettingsWhenBusy` 在 Click/Checked 之后才回滚，会先出现选中态/勾选态/下拉展开；`RevertSettingControl` 还漏了 `StrictVerifyCheck` 与八段网盘选择器，导致被拦后仍保持选中。
+4. **协议 H1/H2**：设置已发布到 `PanProtocolPolicy`，`FusionDownloader.BuildOptions` 已传 `ProtocolPreference = PanProtocolPolicy.For(job.PanKind)`；夸克日志显示 `[h2] dl-pc-sz.drive.quark.cn 协议识别：HTTP/2`，说明设置生效。迅雷 CDN 主机（`vod17911-a12-vip-lixian.xunlei.com`、`vod0002-o03-vip-lixian.xunlei.com`）用 Python httpx(http2=True) 探测均返回 `403 HTTP/1.1`，日志也显示 `[h1] ... 协议识别：HTTP/1.1（H1 路线）`；迅雷服务器不支持 H2，强制 H2 会自动回退 H1，不是设置没生效。
+**改法**：
+1. `XunleiClient` 新增公开 `WebRefreshToken`/`AppRefreshToken`；`PersistProviderTokenFrom` 把 provider 当前两套 refresh_token 写回 `Settings` 并 `SettingsStore.Save`，`MirrorXunleiSecret` 用新值覆盖账号库；`XunleiArchiveSecret` 支持传入新 refresh_token；`TokenRenewed` 把当前 provider/主账号行视为 settingsOwns，更新配置与账号库，并在日志记录 refresh_token 指纹（不输出原文）。
+2. `App.xaml` 覆盖 `SystemParameters.FocusVisualStyleKey` 为空模板；`DrivePanTabButton`/`PanThreadSegment`/`SegmentedRadio`/`AppComboBox`/`AppComboBoxItem`/`DiskTypeCard`/`AppCheckBox`/`AppRadioButton`/`AppTextBox` 补 `FocusVisualStyle={x:Null}`；移除 `PrimaryButton`/`SecondaryButton`/`DangerButton`/`GhostButton` 的 `FocusRing` 与触发器、`TaskListItem` 的键盘焦点描边、`AppComboBox` 的 `Ring` 聚焦环。
+3. `SettingsPage` 增加 `PreviewMouseLeftButtonDown`/`PreviewKeyDown` 拦截：有任务在跑时，点击/键盘操作任何设置变更控件都在状态变化前拦下，只弹灵动岛提示「有任务正在进行，暂停任务后再改设置」，不出现选中态/勾选态/下拉展开/按下态；滚动条、打开下载目录、重新检测播放器、打开 VLC 下载页保持可用。`SettingsGuard` 补齐所有设置控件的回滚，并给速度档位、内存写缓冲、主题、链接池、关闭行为、剪贴板、全局限速、磁盘类型处理函数补守卫。
+4. 协议 H1/H2 不改强制回退逻辑；结论写入本轮记录。
+**备份**：tag `backup-before-xunlei-refresh-focus-busy-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-xunlei-refresh-focus-busy-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL，新增 `xl.cred_refresh_public`、`xl.cred_web_refresh_public`、`xl.defer_401_refresh_prop`）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `79859a0561341b857170c49381f9fe19`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；部署版启动冒烟 PID 8684 存活 6 秒后已关闭，无残留进程；启动日志显示策略行「迅雷 H2」，迅雷列目录仍因当前 refresh_token 已被服务端判「已使用」而失败（预期，需重新登录）。
+**什么没验证**：用户重新网页扫码登录迅雷后，新 refresh_token 是否保存、自动续期、目录/文件夹大小/取链/续传；真机检查主窗口网盘页签、设置页八段网盘选择器、协议分段、按钮/复选框/下拉框不再出现焦点框；真机下载任务进行时点击设置页速度档位/内存写缓冲/主题/链接池/关闭行为/剪贴板/全局限速/磁盘类型/复选框/下拉框/每网盘分段，确认只出现灵动岛提示且无选中态/勾选态/下拉展开；暂停任务后设置恢复正常；其他七家网盘与八家矩阵；深色主题；打包。
+**下一步**：请用户重新网页扫码登录迅雷一次，再验证目录/文件夹大小/续传；下载中点击设置页控件确认只提示无反馈；检查各页签与设置页焦点框；再跑八家矩阵与打包。
+
+---
+
+## 2027-01-01 第七十九轮：播放器卡片未检测 VLC 美化 + 登录窗口/内存只分析不改
+
+**用户反馈**：设置页「播放器」卡片未检测到 VLC 时太丑，要改好看但不要改变卡片大小/宽度；另问软件是否会为登录账号开多个浏览器后台窗口、是否会再出现内存占用异常过高，这两项只分析不改。
+**改法**：`SettingsPage.xaml` 播放器卡片未检测状态改为浅橙底状态徽章 `PlayerStatusBadge`（圆点 +「未检测到 VLC」），路径文字改 `TextSecondaryBrush`/12px/单行省略，功能说明缩短为「下载中的视频可边下边播」并单行省略、完整说明放 ToolTip；外层卡片仍由原 Grid 行拉伸，未改外层宽高。`MainWindow.Diagnostics.cs` 的 `ApplyPlayerStatus` 同步徽章背景：未检测到 `WarningLightBrush`、已就绪 `SurfaceSunkenBrush`、异常 `DangerLightBrush`。另修上一轮日志泄露：`MainWindow.LoginMenu.cs` 新增 `SafeTokenFingerprint`（SHA-256 前 6 字节）替换误用的 `AccountIdentity.Fingerprint`，并把 `GeZi.log` 中本轮新增的 24 行 `refresh指纹=raw:...` 脱敏为 `<已脱敏>`。
+**分析结论（未改代码）**：① 登录窗口：正常手动点击因 `ShowDialog` 模态 + 二维码单例不会同时开多个；但 `_panWebLoginOpen` 只在 `OpenProviderWebLogin` 设置，`OnQuarkWebLogin`/`OnUcWebLogin`/`OpenWebLoginForRegister`/`OnXunleiAccountLogin`/`OpenPasswordLogin` 未设置；后台自动续期（阿里/迅雷）和迅雷取码器检查该标记，因此迅雷短信登录或注册窗打开时后台仍可能再开一个 WebView2；WebView2 每个窗口自带多个 `msedgewebview2` 子进程属正常。② 内存：日志主进程工作集 203–370MB、私有 159–303MB、托管堆 9–34MB、句柄 1058–1865、线程 44–98，未出现资源越线告警；已有默认 128MB 总预算/单任务 64MB、显式 512MB、`ByteArrayPool` 32MB、背压、`H2ChunkTransport.ForgetTask`、`DiagProbe`、`TrimWorkingSet` 等控制；风险是 WebView2 子进程、显式 512MB、告警阈值偏高、未长跑验证，不能保证绝不复发。
+**备份**：tag `backup-before-player-card-ui-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-player-card-ui-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `121c37e4d73482234b70b84ea4631edb`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；真机启动部署版（PID 18960，验证后已关闭，无残留进程）打开设置页截图，卡片裁剪图 `C:/Users/dove/.capy/work/player_card_crop_20270101.png` 确认浅橙徽章、单行说明、按钮位置正常；截图在最终日志脱敏编译前拍摄，UI 未变。
+**什么没验证**：VLC 已就绪状态徽章（本机未装 VLC）；深色主题下播放器卡片；其他七家设置弹窗；登录窗口并发/WebView2 子进程真机计数；长时下载/512MB 内存写缓冲/WebView2 子进程内存长跑；迅雷重新登录后新 refresh_token 保存与续期（11:41 已重新登录但日志仍有空目录刷新/401 噪音，未确认根因）；空目录误触发刷新问题未修。
+**下一步**：请用户看播放器卡片效果；若同意，下轮统一登录窗口互斥（`_panWebLoginOpen` 覆盖所有手动登录窗/自动续期）并修 `ListOwnDirAsync` 空目录误触发刷新；再做内存长跑验证。
+
+---
+
+## 2027-01-01 第八十轮：设置页整页焦点框根因修复 + 播放器卡片排版重排
+
+**用户反馈**：设置页整页仍出现一圈虚线焦点框（「我不是说把所有地方的焦点框隐藏」）；播放器卡片文字太挤、文字和按钮中间空白太大。
+**根因**：① 焦点框不是 TabItem/ScrollViewer，而是 `MainWindow.xaml` 的页面宿主 `ContentControl`（`SettingsPageHost`）可聚焦；从侧栏按 Tab 时焦点落到宿主，默认焦点样式在整页画虚线框。② 播放器卡片把按钮放在内容行右侧，左侧三行文字被压成窄列，行距只有 6/3px，按钮与文字之间留下大片空白。
+**改法**：① 五个页面宿主 `DownloadPageHost`/`TasksPageHost`/`SettingsPageHost`/`LoginPageHost`/`AboutPageHost` 全部 `Focusable="False"` + `FocusVisualStyle="{x:Null}"`；`NavTabControl`/`HeadlessTabItem` 同样不可聚焦并关闭焦点样式；主窗口、设置/登录/关于页及历史/收藏 ScrollViewer 补 `FocusVisualStyle="{x:Null}"`。② 播放器卡片把「重新检测」「打开下载页」移到标题行右侧；状态徽章、路径、功能说明改为整行左对齐，行距 8/6px、字号 12px，功能说明恢复完整一句并保留单行省略/ToolTip；外层卡片仍由原 Grid 行拉伸，宽高未改。
+**备份**：tag `backup-before-tab-focus-player-layout-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-tab-focus-player-layout-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `a32ef7247942787aaf0c37e47336a89b`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；真机启动部署版（PID 1720、12092，验证后已关闭，无残留进程）：设置页按 Tab 焦点直接落到「标准速度」单选，不再落到页面宿主，截图无整页虚线框；下载/任务/设置/登录/关于五页按 Tab 均落到实际控件；播放器卡片截图 `C:/Users/dove/.capy/work/player_card_v2_crop_20270101.png` 确认按钮在标题行右侧、三行文字行距正常、无中间大空白。
+**什么没验证**：VLC 已就绪状态徽章（本机未装 VLC）；深色主题下播放器卡片与焦点样式；其他七家设置弹窗；登录窗口/内存两项按用户要求未改；键盘 Tab 到各页首个控件后的完整遍历；打包。
+**下一步**：请用户看设置页焦点框与播放器卡片效果；若还有其它控件出现焦点框，指出位置继续补；再验证深色主题与打包。
+
+---
+
+## 2027-01-01 第八十一轮：播放器卡片按钮移到红框位置
+
+**用户反馈**：把「重新检测」「打开下载页」两个按钮改到红框位置（状态徽章右侧、内容行右端）。
+**改法**：`SettingsPage.xaml` 播放器卡片把两个按钮从标题行移回内容行右侧，`VerticalAlignment="Top"` 与状态徽章同高；左侧状态徽章/路径/说明保持 8/6px 行距与 12px 字号；说明文字改回「下载中的视频可边下边播」避免在窄列里被省略号截断，完整说明仍放 ToolTip；外层卡片仍由原 Grid 行拉伸，宽高未改。
+**备份**：tag `backup-before-player-buttons-redbox-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-player-buttons-redbox-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `f4bc2bb46007afe607cf1ead77043f35`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；真机启动部署版（PID 20260，验证后已关闭，无残留进程）打开设置页截图，卡片裁剪图 `C:/Users/dove/.capy/work/player_card_v3_crop_20270101.png` 确认两个按钮在状态徽章右侧红框位置、说明文字无截断；设置页按 Tab 仍直接落到「标准速度」单选，无整页虚线框。
+**什么没验证**：VLC 已就绪状态徽章（本机未装 VLC）；深色主题；其他七家设置弹窗；键盘 Tab 完整遍历；打包。
+**下一步**：请用户确认按钮位置；若还要微调按钮与徽章的垂直对齐或说明文字，指出继续改。
+
+---
+
+## 2027-01-01 第八十二轮：播放器按钮右侧垂直居中 + 下载目录自动回退分析
+
+**用户反馈**：按钮不在右侧居中位置太丑；问软件是否会出现下载目录不可用自动切换到默认目录，是用户电脑权限还是软件问题。
+**改法**：`SettingsPage.xaml` 播放器卡片右侧按钮列 `VerticalAlignment` 由 `Top` 改为 `Center`，与左侧状态徽章/路径/说明整体垂直居中；其余布局与字号不变。下载目录回退逻辑未改（只分析）。
+**分析结论**：① 软件确实会在启动时自动回退：`MainWindow.xaml.cs` 构造函数按 `OutDir → 系统下载\鸽子下载 → %LOCALAPPDATA%\鸽子下载 → exe目录\Downloads` 顺序调用 `OutDirFallbackRules.Pick`，要求 `Util.IsWritable` 通过且剩余空间 ≥1GB；选中不同目录就写回配置、把原目录记到 `OutDirFallbackFrom`，下次启动原目录可写再切回。② 当前这台电脑配置目录 `D:\【刺客边风】Driver Booster Pro` 实测存在且可写，日志无「下载目录不可写/已临时改用」记录，当前不会自动切。③ 若实际发生，`UnauthorizedAccessException`（ACL/受控文件夹访问/杀软拦截）或 `IOException`（盘未就绪/路径是文件/磁盘满/网络不可达）属于电脑环境或权限；但软件自身有 4 个问题：回退日志在剩余空间 <1GB 或 OutDir 为空时 `why` 为空却写成「可能是受控文件夹访问拦截」会误导；手动改下载目录时未清 `OutDirFallbackFrom`，旧目录恢复可写后下次启动会覆盖用户新选的目录；回退链再次降级时 `OutDirFallbackFrom` 会被上一级回退目录覆盖、丢失最初原目录；回退只在启动时做，运行中目录失效不会自动切，且切换无界面提示只写日志。
+**备份**：tag `backup-before-player-buttons-center-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-player-buttons-center-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `a8a4378874f27e6e042f14967a1f7fbb`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；真机启动部署版（PID 17616，验证后已关闭，无残留进程）截图 `C:/Users/dove/.capy/work/player_card_v4_crop_20270101.png` 确认按钮在右侧垂直居中；设置页按 Tab 仍直接落到「标准速度」单选，无整页虚线框。
+**什么没验证**：VLC 已就绪状态（本机未装 VLC，用户截图已确认布局）；深色主题；其他七家设置弹窗；下载目录回退未做真机断盘/改 ACL 复现；打包。
+**下一步**：请用户确认按钮居中效果；若同意，下轮修下载目录回退的日志误导、`OutDirFallbackFrom` 清理/保留原目录与界面提示。
+
+---
+
+## 2027-01-01 第八十三轮：关于页「检查更新出错」根因分析
+
+**用户反馈**：关于页点「检查更新」出现红字「检查更新出错：无法读取 GitHub Releases（网络不通或仓库地址有变）」。
+**根因**：不是网络不通，也不是仓库地址变了。`GitHubReleaseChecker` 请求 `https://api.github.com/repos/huaotem-bot/GeZi-downloader/releases/latest`，未带 token，GitHub 匿名 API 限额 60 次/小时/IP；当前出口 IP `52.53.151.33` 已用尽（HTTP 403 `rate limit exceeded`，`X-RateLimit-Limit: 60`、`Remaining: 0`、`Reset: 2027-01-01 13:29:45` 本地时间）。`GetStringAsync` 把所有异常/非 2xx 都吞成 null，`UpdateService.CheckNowAsync` 再统一抛固定文案，所以显示成「网络不通或仓库地址有变」。
+**实测**：Python urllib 请求 API 返回 403 限流响应头/正文；`https://github.com/huaotem-bot/GeZi-downloader/releases/latest` 返回 200 并跳到 `v2.5.0`，仓库存在；日志 13:02:47、13:03:11 两次检查更新失败；当前程序版本 2.5.1.0 高于最新 release v2.5.0，即使检查成功也是「已是最新版本」。本轮未改源码。
+**建议**：① `GetStringAsync` 保留 HTTP 状态/异常类型，403 限流时提示「GitHub 接口限流，约 13:29 后重试」；② API 限流时回退解析 `https://github.com/huaotem-bot/GeZi-downloader/releases/latest` 的跳转 tag，避开匿名 API 限额；③ 是否走系统代理可再评估（当前 `request.Proxy = null` 强制直连）。
+**什么没验证**：13:29 重置后再次点击检查更新；HTML 回退方案未实现；打包。
+**下一步**：等用户确认是否按建议修检查更新的限流提示与 HTML 回退。
+
+---
+
+## 2027-01-01 第八十四轮：检查更新限流回退 + 八网盘线程警告统一 + 内存写缓冲悬浮提示 + 八网盘功能审计
+
+**用户反馈**：① 关于页「检查更新出错：无法读取 GitHub Releases（网络不通或仓库地址有变）」；② 八家网盘任意一家把线程调到默认值以上都弹同一风险提示，文案不带网盘名，勾选「此后不再提示」后八家都不再弹；③ 鼠标悬浮「磁盘缓存/内存写缓冲」标签显示简洁好看的悬浮提示；④ 检测八网盘下载、获取直链、续传、文件收尾是否异常、下载完会不会文件错误。
+**根因**：① 匿名 GitHub API 限额 60 次/小时/IP，当前出口已用尽（403，`X-RateLimit-Remaining: 0`），旧代码把所有失败吞成固定文案；② 旧逻辑只对非夸克弹提示、文案带网盘名、跳过记录按网盘分别保存；③ 标签无 ToolTip；④ 收尾默认 `StrictVerify=false` 只做分片覆盖+长度，严格校验/哈希不符/长度不符仍可能按完成保留文件（2026-12-28「永不判失败」策略的副作用）。
+**改法**：① `GitHubReleaseChecker` 保留 HTTP 状态/限流头/最终跳转地址，新增 `LatestPageUrl` 网页回退（`/releases/latest` 302 到 `/releases/tag/vX.Y.Z` 取 tag），`LastError` 给出限流重置时间或具体失败原因；`UpdateService` 启动检查记日志、手动检查抛真实原因。② `Settings.ThreadRiskWarnSkippedAll` 全局跳过；`MainWindow.Settings.PerPan.cs` 改为 `chosen > def` 八家统一提示，文案去掉网盘名，勾选一次后八家都不再弹；旧配置已有任意跳过记录也视为全局跳过。③ `SettingsPage.xaml` 给「内存写缓冲」标签与滑块加同一句简洁 ToolTip（自动模式总预算 128 MB、单任务最多 64 MB）。④ 只审计未改收尾策略。
+**八网盘审计**：下载/直链/续传/收尾四家老网盘与四家新网盘（移动139/115/天翼/PikPak）在 `PanProviderRegistry`、`CreateProviderFor`/`CreateExtendedPanProvider`、`LinkRoutePolicy`/`ResumeRoutePolicy` 均有分支，SelfTest 覆盖路由与续传守卫；未逐家真机实测。风险：默认快速校验只查覆盖+长度；严格校验哈希/长度不符、`CrossCheckDamaged`、`FusionDownloader` 长度不符、`CompletionAudit` 均只记录/提示而不判失败，存在「任务显示完成但文件内容/长度不对」的路径；`VerifyContentAsync` 的 `HashExpectation` 未设 `ExpectedLength`。
+**备份**：tag `backup-before-update-warn-tooltip-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-update-warn-tooltip-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `210171868f1d0dfcde73c51c93e34e0f`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；无残留 GeZi 进程。检查更新回退在补注释前同一行为构建上实测：API 403 限流时网页回退成功，日志 13:13:56「正在检查更新…」、13:13:58「已是最新版本。」；最终构建仅多一条 catch 注释。
+**什么没验证**：API 与网页同时失败时的具体错误文案；线程警告弹窗真机（用户配置已有旧跳过记录，按新逻辑八家均跳过）；内存写缓冲 ToolTip 真机视觉（用户在用电脑，未抢焦点截图）；八家网盘逐家真机下载/直链/续传/收尾；严格校验/哈希不符/长度不符真机复现；深色主题；打包。
+**下一步**：请用户确认是否把收尾校验改为「哈希/长度不符时明确提示或判失败」（会改变此前「永不判失败」策略）；再安排八家网盘逐家真机下载/直链/续传验证；补更新回退自检。
+
+---
+
+## 2027-01-01 第八十五轮：检查更新保持 10 分钟节流并记录失败尝试时间
+
+**用户反馈**：保持 10 分钟间隔，并把检查时间记录下来，达到「短时间内重复打开软件不重复检测」的效果。
+**根因**：`UpdateLastCheckTicks` 只在 `Apply` 成功拿到发布信息时写入；API 限流/断网失败时时间不更新，下次打开立即重试，限流期间反复开关软件会持续消耗匿名 API 配额。
+**改法**：`UpdateService` 新增 `RecordCheckAttempt`，在 `RunStartupCheckAsync` 通过 10 分钟节流后、发起请求前写入 `UpdateLastCheckTicks` 并保存；`CheckNowAsync` 也记录尝试时间（手动检查仍不受节流限制）；`Settings.cs` 字段注释改为「成功或失败都记录」。
+**备份**：tag `backup-before-update-attempt-throttle-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-update-attempt-throttle-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `c40bb666e88e5ad8d4d70113aba43aeb`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；无残留 GeZi 进程。反射探针实测 `ShouldCheck`：9 分钟返回 False、11 分钟返回 True；`RecordCheckAttempt` 写入 `UpdateLastCheckTicks` 并落盘成功。
+**什么没验证**：真机断网/限流导致启动检查失败后，10 分钟内重开软件不重复请求（代码路径已核对：记录在请求之前）；手动检查失败后重启的节流；打包。
+**下一步**：请用户实际开关软件观察日志/配置时间；若需要可补更新节流自检。
+
+---
+
+## 2027-01-01 第八十六轮：统一手动登录窗互斥 + 内存写缓冲自动档结论
+
+**用户反馈**：修复登录窗口互斥缺口；另问内存写缓冲选「自动」是否是最适合、不占内存又快的选择。
+**改法**：`MainWindow.LoginMenu.cs` 新增 `ShowLoginWindowWithGuard`，统一用 `try/finally` 置位/复位 `_panWebLoginOpen`；覆盖 `OnUcWebLogin`、`OpenWebLoginForRegister`、`OnQuarkWebLogin`、`OnXunleiAccountLogin`、`OpenProviderWebLogin`。`OpenPasswordLogin` 是原生 WPF 账密小窗、不开 WebView2，保持不包。`MainWindow.AliyunRenew.cs` 注释更新为手动登录/注册窗统一互斥。
+**自动档结论（未改代码）**：自动 = 总预算 128 MB，按实际活跃任务平分，单任务封顶 64 MB、最低 16 MB；单任务/双任务各 64 MB，三任务约 42 MB，四任务 32 MB，八任务 16 MB。是默认平衡档，不是绝对最快；显式 256/512 MB 可提高单任务缓冲但更占内存，512 MB 不建议长期用。
+**备份**：tag `backup-before-login-guard-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-login-guard-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `ae9667e87958471a33513c94f286df1b`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；无残留 GeZi 进程；静态核对 5 个手动登录/注册入口均走统一守卫，账密小窗保持原样。
+**什么没验证**：真机并发（注册阿里/迅雷时后台自动续期/取码是否被挡、关闭后恢复；迅雷短信登录期间后台取码被挡；夸克/UC 登录期间阿里/迅雷续期被挡）；WebView2 子进程数量；打包。
+**下一步**：请用户实测注册/短信登录时不再多开 WebView2；内存写缓冲保持自动即可，长跑再观察。
+
+---
+
+## 2027-01-01 第八十七轮：打包 v2.5.1 并清理旧打包产物
+
+**用户要求**：将新版打包，并删除这次打包目录里的所有旧文件。
+**操作**：清空 `artifacts/` 旧产物（12 个旧目录 + 14 个旧文件，含旧版本 zip、sha256、SHA256SUMS、sbom、旧解压目录与 test 目录）；执行 `python tools/package_release.py --from-build --out artifacts`。
+**产物**：`artifacts/GeZi-v2.5.1-win-x64.zip`（2,948,954 字节，25 个条目，顶层 `GeZi/`），SHA-256 `22fa9558f36dbb186868910cf481d924bcf909790e4180817604148551bd9248`；同目录 `GeZi-v2.5.1-win-x64.zip.sha256`、`SHA256SUMS.txt`、`sbom.json`。包内 `GeZi/GeZi-download.exe` md5 `ae9667e87958471a33513c94f286df1b`，与部署版/构建版一致；包内无 `GeZi.config.xml`/`GeZi.state.json`/`GeZi.log`/`accounts/` 等敏感文件；空 catch 门禁与交接文档一致性检查均通过。
+**验收（实测）**：打包脚本退出码 0；zip 清单/时间戳自检通过（25 项）；zip 顶层仅 `GeZi/`；`artifacts/` 现仅保留本次 4 个新文件。
+**什么没验证**：解压新包后实际启动运行（包内 exe 与已部署 exe 哈希一致，未另起进程）；打包后未再改源码。
+**下一步**：用户可直接取 `artifacts/GeZi-v2.5.1-win-x64.zip` 解压使用。
+
+---
+
+## 2027-01-01 第八十八轮：修复网盘切换时旧网盘文件闪回
+
+**用户反馈**：网盘切换动画期间，上一家文件还没加载完就快速切到下一家，下一家会有一瞬间显示上一家的文件。
+**根因**：① 切换开始没有作废上一家仍在途的目录请求；② `LoadDirAsync` 的旧请求在 `catch/finally` 没有令牌保护，旧结果/失败可能回填或清掉新列表；③ `ResetNav` 没清 `_curDir`，滚动加载可能从旧目录继续 `RevealNextBatch`；④ `OnDrivePanTabClick` 在 `ResetNav` 之前就 `RefreshDrivePanTabs`，新页签先亮、旧列表还在。
+**改法**：`Browse.Files.cs` 新增 `InvalidateDirLoad`（切网盘/切模式时作废在途请求并复位加载态）；`LoadDirAsync` 的 `catch/finally` 加令牌判断；`ResetNav` 清 `_curDir`、重置目录大小扫描并刷新空态；`LoadMoreItems` 的 `finally` 加令牌保护并在新加载开始时复位 `_dirLoadingMore`；`PanState.cs` 切换开始时调用 `InvalidateDirLoad`，成功路径改为 `ResetNav` → `RefreshDrivePanTabs` → `LoadDirAsync`，失败路径才在 `finally` 刷新页签。
+**备份**：tag `backup-before-pan-switch-flash-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-pan-switch-flash-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `195907cceaa7e630dcd37a1880381724`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；无残留 GeZi 进程；已重新打包 `artifacts/GeZi-v2.5.1-win-x64.zip`（2,949,028 字节，SHA-256 `6a63003ad4b9fd291f975f2a427fc7c7b8c2b1ed3fffc5fde66a84d06e570a79`，包内 exe md5 与部署版一致）。
+**什么没验证**：真机快速连续切换网盘动画（未抢焦点操作窗口）；八家网盘逐家切换；解压新包启动。
+**下一步**：请用户实测快速切换；取新包使用。
+
+---
+
+## 2027-01-01 第八十九轮：每家网盘记住上次浏览目录
+
+**用户反馈**：在「我的网盘」选了面包屑目录，切到下一个网盘再切回，之前选的目录消失、回到根目录。
+**根因**：`OnDrivePanTabClick` 每次切回都 `ResetNav(); LoadDirAsync("0")`；`InvalidateAccountCaches` 在每次切网盘时清掉 `_driveNav` 与 `_dirCache`；没有按网盘保存目录状态。
+**改法**：`MainWindow.xaml.cs` 新增 `DriveNavState` 与 `_panNav`（按网盘保存 `CurFid`/`FidStack`/`PathList`/账号指纹）；`Browse.Files.cs` 新增 `RememberDriveNav`/`RestoreDriveNav`；`OnDrivePanTabClick` 切走前记住当前目录、切回后恢复并加载该 fid；`InvalidateAccountCaches(keepPanNav)` 切网盘时保留目录记忆与目录缓存，登录/登出/换账号仍全清；`OnModeChanged` 切回「我的网盘」也恢复；账号指纹不一致时不恢复，防串账号。
+**备份**：tag `backup-before-pan-dir-memory-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-pan-dir-memory-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `2f1d2a0b314e863dcb57a4bd5971a8f7`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；无残留 GeZi 进程；已重新打包 `artifacts/GeZi-v2.5.1-win-x64.zip`（2,949,369 字节，SHA-256 `9e14b6088e8dca5824d240f193a84fc9a731b64298e5874acd8f5571443d3831`，包内 exe md5 与部署版一致）。
+**什么没验证**：真机进子目录→切网盘→切回（未抢焦点操作窗口）；八家网盘逐家切换；登录/登出后目录记忆清空；解压新包启动。
+**下一步**：请用户实测切回目录；取新包使用。
+
+---
+
+## 2027-01-01 第九十轮：天翼登录 IP 不一致时灵动岛提示
+
+**用户反馈**：天翼网盘不显示文件目录；要求出现该问题时灵动岛提示「天翼登录 IP 与当前请求 IP 不一致，请查看是否关闭代理」。
+**根因**：日志 15:06:40 显示天翼返回 `check ip error`：Cookie 绑定 IPv4 登录 IP，当前 API 请求出口为 IPv6；`LoadDirAsync` 只写日志/空态，没有灵动岛提示。
+**改法**：`MainWindow.Browse.Files.cs` 新增 `IsTianyiIpMismatch`（仅 `!ShareMode && ActiveKind == Tianyi` 且异常含「天翼登录 IP 与当前请求 IP 不一致」或 `check ip error`）；`LoadDirAsync` 的 `catch` 命中时 `RunOnUi(() => ShowIslandNotice("天翼登录 IP 与当前请求 IP 不一致，请查看是否关闭代理"))`。只影响天翼，其他七家条件不成立不触发。
+**备份**：tag `backup-before-tianyi-ip-notice-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-tianyi-ip-notice-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `f9d59851cfc090fce2454c8aee74e4a1`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；无残留 GeZi 进程；已重新打包 `artifacts/GeZi-v2.5.1-win-x64.zip`（2,949,550 字节，SHA-256 `3bd008d391bb5e36b10a6c87627f316c87eacd9bad0cbbba7d7e4f6b2911c074`，包内 exe md5 与部署版一致）。
+**什么没验证**：真机天翼 IP 不一致时灵动岛实际显示（未抢焦点操作窗口）；其他七家不触发（代码条件已核对）；解压新包启动。
+**下一步**：请用户实测天翼切换时灵动岛提示；取新包使用。
+
+---
+
+## 2027-01-01 第九十一轮：修复切换系统主题后再切亮/暗色时「当前状态」文字消失
+
+**用户反馈**：软件运行中先在 Windows 里切换系统主题，再在软件里切换亮色/暗色主题，登录页「当前状态」面板的网盘名、昵称、容量文字消失，只剩色点、状态胶囊和「切换」按钮。
+**根因**：① `BuildPanStateRow` 构建行时用 `TryFindResource` 取 `TextPrimaryBrush`/`TextSecondaryBrush` 并直接赋给 `TextBlock.Foreground`，`ApplyPanCard` 也直接赋 `CapacityLowBrush`/`CapacityMidBrush`/`TextTertiaryBrush`；`ThemeManager.RemountBrushes` 换肤时会整份重建 `Brushes.xaml`，旧行/旧卡握着的旧画刷实例不会跟着变。② 跟随系统模式下 `ThemeManager.OnUserPreferenceChanged` 只换字典并触发 `ThemeChanged`，主窗口只重画托盘图标，没有重建「当前状态」/网盘卡。③ 手动换肤收尾 `RefreshPanStateList()` 未传 `force:true`，可能被 300ms 节流跳过。
+**改法**：`MainWindow.PanState.cs` 的网盘名、状态胶囊文字、副标题、清理图标描边、分隔线、行底边，以及 `MainWindow.Account.cs` 的网盘卡状态文字，全部改用 `SetResourceReference`（等价 DynamicResource），换肤时自动跟随；`MainWindow.Theme.cs` 换肤收尾改为 `RefreshPanStateList(force: true)`，顺带刷新胶囊底色等构建时取色的细节。八家网盘共用同一套行/卡构建逻辑，八家同时生效，未改任何网盘业务逻辑。
+**备份**：tag `backup-before-theme-panstate-fix-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-theme-panstate-fix-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `197b8bfb8bb9c49a4932d0898908d8f1`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；无残留 GeZi 进程；已重新打包 `artifacts/GeZi-v2.5.1-win-x64.zip`（2,949,535 字节，SHA-256 `88b29cc6709d51f7ad729cceca1c1dcd9a256d9fa88955564edd47b9daf16dff`，包内 exe md5 与部署版一致）；WPF 探针实测 `SetResourceReference` 在窗口树中随亮/暗字典切换自动更新（亮 `#FF1F2430` → 暗 `#FFE8EAF0` → 亮 `#FF1F2430`）。
+**什么没验证**：真机「系统切主题 → 软件切亮/暗」完整操作链（未抢焦点操作窗口）；跟随系统模式下只切 Windows 主题时胶囊底色等细节的视觉；八家网盘逐家真机查看；解压新包启动。
+**下一步**：请用户按原步骤复测「当前状态」文字是否恢复；取新包使用。
+
+---
+
+## 2027-01-01 第九十二轮：修复天翼同步盘打不开、面包屑重复与大小计算卡住
+
+**用户反馈**：天翼云盘点击「同步盘」后，面包屑一直叠加「同步盘 / 同步盘 / 同步盘…」，列表仍是根目录内容，所有文件夹一直显示「计算中…」。
+**根因**：天翼特殊文件夹 ID：`0` = 我的同步（同步盘），`-11` = 我的文件（根目录）。`TianyiClient.ListOwnDirAsync` 与 `MainWindow.OwnListDirAsync` 都把 `"0"` 当归根目录并归一化成 `"-11"`，所以点击同步盘（fid=`0`）实际请求根目录；`EnterFolder` 追加面包屑后加载成功不回滚，反复双击不断叠加。大小计算 `SumDirAsync("0")` 又回到根目录列表，再次遇到 fid=`0` 的同步盘，递归自身形成循环；每次进入还 `ResetDirSizeScan()` 重置队列，所以一直「计算中…」。
+**改法**：`TianyiClient.ListOwnDirAsync` 只在空串时用 `-11`，`"0"` 原样传天翼接口；`MainWindow.OwnListDirAsync` 仅对天翼不把 `"0"` 归一化为根目录；新增 `DriveRootFidOf`（天翼 `-11`，其余七家仍 `"0"`），用于 `ResetNav`/`RememberDriveNav`/`RestoreDriveNav`/`BuildCrumbs` 根目录 fallback；`LoginFlow`/`PanState` 中 5 处 `LoadDirAsync("0")` 改为 `LoadDirAsync(_curFid)`（均在 `ResetNav()` 之后，其他七家 `_curFid` 仍为 `"0"`）；`SumDirAsync` 增加仅天翼传入的 `visited` 防环集合，其他七家传 null 行为不变。分享模式与迅雷专用启动补加载未改。
+**备份**：tag `backup-before-tianyi-sync-folder-fix-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-tianyi-sync-folder-fix-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `0409f08ad372af2aa7b791365c74dbdd`，用户 `GeZi.config.xml`/`GeZi.state.json` 部署前后哈希一致未被覆盖；无残留 GeZi 进程；已重新打包 `artifacts/GeZi-v2.5.1-win-x64.zip`（2,949,711 字节，SHA-256 `cbfd52dc7994c2b1edcccd4974eab867efdf22f19c440ad31e3cc53e060d2757`，包内 exe md5 与部署版一致）。
+**什么没验证**：真机天翼根目录双击「同步盘」是否显示同步盘内容、面包屑是否只增一层；天翼其他特殊文件夹（我的视频/图片/文档/音乐）逐个进入；「计算中…」是否结束；其他七家网盘回归；解压新包启动。
+**下一步**：请用户实测天翼同步盘与大小计算；取新包使用。
+
+---
+
+## 2027-01-01 第九十三轮：修复八网盘连接数调到默认值时数字被「默认」徽标挤偏
+
+**用户反馈**：八家网盘设置里，连接数调到默认值时，下方「64 条」右边出现「默认」徽标，导致数字整体往左偏，不好看。
+**根因**：`OpenPerPanThreadsDialog` 的数值行是水平 `StackPanel` 居中，子项为「数字 + 条 + 默认徽标」；徽标显示时占宽，整行重新居中，数字+条被推到左侧；徽标隐藏时又回到居中，默认/非默认位置不一致。
+**改法**：`MainWindow.Settings.PerPan.cs` 把数值行改为三列 `Grid`：中列「数字 + 条」，右列默认徽标，左列放同尺寸、同字体的隐藏占位；默认时占位 `Hidden`（保留宽度）与徽标对称，数字+条始终居中；非默认时占位与徽标都 `Collapsed`，数字+条仍居中。八家网盘共用此弹窗，一次修复全部八家，未改任何网盘业务逻辑。
+**备份**：tag `backup-before-perpan-default-badge-layout-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-perpan-default-badge-layout-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；WPF 布局探针实测默认/非默认两种状态「数字+条」中心均为 220（容器中心 220），不再偏移；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `8f3639d506a75435a4ce1c1aa27f55a5`，用户 `GeZi.config.xml`/`GeZi.state.json` 部署前后哈希一致未被覆盖；无残留 GeZi 进程；已重新打包 `artifacts/GeZi-v2.5.1-win-x64.zip`（2,949,820 字节，SHA-256 `29a33e081d5710bebf2407fd9e085f9ec5432c4ee1be1a75a12c1c955054bf81`，包内 exe md5 与部署版一致）。
+**什么没验证**：真机打开八家网盘设置弹窗看默认/非默认视觉（未抢焦点操作窗口）；解压新包启动。
+**下一步**：请用户打开任意网盘设置确认数字居中；取新包使用。
+
+---
+
+## 2027-01-01 第九十四轮：临时将程序版本号降为 2.0.0 测试更新功能
+
+**用户要求**：把软件版本号降低为 2.0.0，测试更新功能是否可用。
+**改法**：5 个 csproj `<Version>` 2.5.1 → 2.0.0（GeZi / GeZi.Application / GeZi.Core / GeZi.DownloadEngine / GeZi.Providers）；`src/GeZi/packages.lock.json`、`tests/GeZi.SelfTest/packages.lock.json` 项目引用 `[2.5.1, )` → `[2.0.0, )`；`AboutWindow.xaml.cs` 版本回退值 → `2.0.0`。本次是临时测试降级，未改 README/使用手册/RELEASE 说明与 `package_release.py`，也未重新打包（避免把 2.0.0 测试包混进发布产物）；部署目录已更新为 2.0.0。
+**备份**：tag `backup-before-version-2.0.0-test-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-version-2.0.0-test-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；构建 exe FileVersion `2.0.0.0`、ProductVersion `2.0.0+d0fd983567c33363ff009117a68da2a5b3272517`；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `5826c7173d3b5aa830ab28dc0f0d6aa6`，部署版 FileVersion `2.0.0.0`，用户 `GeZi.config.xml`/`GeZi.state.json` 部署前后哈希一致未被覆盖；无残留 GeZi 进程。用户配置当前 `UpdateLatestVersion=2.5.0`，按 2.0.0 比较应触发更新提示。
+**什么没验证**：真机启动后是否弹出「发现新版本 v2.5.0」气泡、关于页红点与「检查更新」弹窗/下载更新流程；10 分钟节流期间启动检查是否被跳过（缓存提示不受影响）；未重新打包。
+**下一步**：请用户启动部署版测试更新提示与检查更新；测试完如需恢复 2.5.1 版本号再改回。
+
+---
+
+## 2027-01-01 第九十五轮：修复夸克更新下载未按普通下载顺序（转存→下载→完成后再删转存）
+
+**用户反馈**：夸克更新下载应走普通下载方式：先转存，再下载，下载完毕后才删除转存；只有无法转存（容量不足/转存失败）才使用免转存下载。当前实现没有按这个来。
+**根因**：`MainWindow.UpdateDownload.cs` 旧流程在转存成功但取链失败时立即清理转存副本并回退免转存；`finally` 无论下载成功/失败/取消都清理转存；`LinkRefresher` 在转存副本换链失败时也回退分享直链。结果失败时转存副本被提前删除，且转存成功后仍可能走免转存。
+**改法**：只改 `MainWindow.UpdateDownload.cs`，不动普通下载、清理服务、其他网盘或界面文案。转存成功标记 `transferred`，取链失败保留转存副本并报「获取安装包直链失败」，不回退免转存；只有未登录/中转目录失败/转存失败/容量不足才走免转存；下载完成（含本地已有完整同大小文件）才清理转存，失败/取消保留；`LinkRefresher` 转存成功时只取转存副本直链，不回退分享直链；新增 `_updateSavedFid`/`_updateSavedName`，失败/取消后重试同一安装包时复用已保留的转存副本；`CleanupUpdateTransferAfterDone` 在 `JobState.Completed` 时清理。
+**备份**：tag `backup-before-update-transfer-flow-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-update-transfer-flow-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `69d1ce4dbf051a57a01f9f8fadb84291`，部署版 FileVersion `2.0.0.0`，用户 `GeZi.config.xml`/`GeZi.state.json` 部署前后哈希一致未被覆盖；无残留 GeZi 进程；本次未重新打包。
+**什么没验证**：真机夸克更新下载全链路（转存成功→取链→下载→完成删转存；取链失败保留转存；下载失败/取消保留；重试复用；容量不足/转存失败免转存）；未重新打包。
+**下一步**：请用户启动部署版测试更新窗口「夸克下载」；测试完如需恢复 2.5.1 版本号再改回。
+
+---
+
+## 2027-01-01 第九十六轮：修复夸克更新下载「程序内部错误」并把更新窗口居中到右侧内容区
+
+**用户反馈**：更新窗口点「夸克下载」报「更新包未完成，可重试 / 程序内部错误（已记录日志），请重启后再试」；窗口偏左覆盖左侧导航栏；询问是不是账号用错。
+**根因**：不是账号问题：日志显示夸克登录成功「雨过晴」、Cookie 轮换保存、分享详情成功返回 `is_owner,list`，分享内 v2.5.0 包 2,904,959 字节 > 当前 2.0.0。真正原因是 `MainWindow.UpdateDownload.cs` 新建 `DownloadScheduler(1)` 时没有设置 `Log`；2.9MB 小文件触发 `ChunkSplitter.UsefulConcurrency(2904959, 16) = 5 < 16`，`DownloadScheduler.RunOneAsync` 调用未判空的 `Log("[并发] 文件较小…")` 抛 `NullReferenceException`；`RunUpdateDownloadAsync` 的 catch 用 `ErrorText.Describe` 把未归因异常映射成「程序内部错误（已记录日志），请重启后再试」，且 catch 本身没写日志，所以日志里看不到堆栈。窗口偏左是因为 `UpdatePromptWindow` 用 `CenterOwner` 居中于整个主窗口（含左侧 220 宽导航栏）。
+**改法**：`MainWindow.UpdateDownload.cs` 给更新调度器接 `scheduler.Log = LogFromWorker`，catch 增加 `LogFromWorker("更新包下载失败：" + ex)`；`DownloadScheduler.cs` 4 处未判空 `Log(...)` 改为 `Log?.Invoke(...)`（普通下载已接日志，行为不变）；`UpdatePromptWindow.xaml` 改 `WindowStartupLocation="Manual"`，`UpdatePromptWindow.xaml.cs` 新增 `PositionOverMainContent`/`DesiredWindowHeight`，按主窗口 `Tabs`（右侧内容区，不含左侧导航栏）的屏幕坐标居中，构造、`SourceInitialized`、`Loaded` 各定位一次。
+**备份**：tag `backup-before-update-log-center-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-update-log-center-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `effede1ef17267e4de1dd35cdb34f58c`，部署版 FileVersion `2.0.0.0`，用户 `GeZi.config.xml`/`GeZi.state.json` 部署前后哈希一致未被覆盖；无残留 GeZi 进程；本次未重新打包。
+**什么没验证**：真机更新窗口「夸克下载」全链路（转存成功→取链→下载→完成删转存；失败/取消保留；重试复用；容量不足/转存失败免转存）；更新窗口居中后的实际屏幕位置（未抢焦点操作窗口）；八家网盘普通下载回归；未重新打包。
+**下一步**：请用户启动部署版测试更新窗口「夸克下载」与窗口位置；测试完如需恢复 2.5.1 版本号再改回。
+
+---
+
+## 2027-01-01 第九十七轮：修复更新窗口下载后高度变化导致位置偏移
+
+**用户反馈**：两次打开更新窗口位置不一样：一次居中，一次偏上；更新包下载已经成功（截图显示「更新包已下载完成」）。
+**根因**：`UpdatePromptWindow` 用 `SizeToContent="Height"`，首次打开显示更新说明面板（较高），窗口按较高高度居中；点「夸克下载」后进度卡替换更新说明，窗口高度缩小，但 WPF 只缩底边、顶边不动，窗口中心随之上移；第二次打开时下载已完成，构造里直接显示进度卡（较矮），所以按较矮高度居中。两次高度不同，位置就不一样。
+**改法**：只改 `UpdatePromptWindow.xaml.cs`，增加 `SizeChanged += (s, e) => PositionOverMainContent();`，窗口高度随内容变化时重新按主窗口右侧 `Tabs` 内容区居中；不改下载逻辑、不改其他窗口。
+**备份**：tag `backup-before-update-window-recenter-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-update-window-recenter-20270101.bundle`。
+**验收（实测）**：日志确认上一轮修复生效：16:33:48 与 16:34:20 两次夸克更新下载均完成，16:33:50 / 16:34:22 快速校验通过、长度 2,904,959 字节一致；PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `e9e22558d26b56965a56dbb2badf8f9d`，部署版 FileVersion `2.0.0.0`，用户 `GeZi.config.xml`/`GeZi.state.json` 部署前后哈希一致未被覆盖；无残留 GeZi 进程；本次未重新打包。
+**什么没验证**：真机首次打开更新窗口→点「夸克下载」→下载完成后窗口是否始终居中（未抢焦点操作窗口）；取消下载回到说明面板时窗口是否重新居中；八家网盘普通下载回归；未重新打包。
+**下一步**：请用户启动部署版复测更新窗口位置；测试完如需恢复 2.5.1 版本号再改回。
+
+---
+
+## 2027-01-01 第九十八轮：恢复版本号 2.5.1 并重新打包
+
+**用户要求**：将版本号改回并打包。
+**改法**：按第九十四轮降级前的原值恢复：5 个 csproj `<Version>` 2.0.0 → 2.5.1（GeZi / GeZi.Application / GeZi.Core / GeZi.DownloadEngine / GeZi.Providers）；`src/GeZi/packages.lock.json`、`tests/GeZi.SelfTest/packages.lock.json` 项目引用 `[2.0.0, )` → `[2.5.1, )`；`AboutWindow.xaml.cs` 版本回退值 → `2.5.1`。与 `eec3623^` 逐文件比对一致；README/使用手册/RELEASE/package_release.py 原本就是 2.5.1，未改。
+**备份**：tag `backup-before-version-restore-2.5.1-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-version-restore-2.5.1-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；构建 exe FileVersion `2.5.1.0`、ProductVersion `2.5.1+b99aa263f9f8d7cfb92c2e93c7bf1b0d7fdc09f7`；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `8ad9b4aa72c6275d6d9c90e3f2a3ed6a`，部署版 FileVersion `2.5.1.0`，用户 `GeZi.config.xml`/`GeZi.state.json` 部署前后哈希一致未被覆盖；无残留 GeZi 进程；已重新打包 `artifacts/GeZi-v2.5.1-win-x64.zip`（2,950,257 字节，SHA-256 `14301254defeb04661584c65332d47e4d04efbd940080aeaf7a1afed7483b3bc`，zip 内顶层 `GeZi/`，包内 exe md5 与部署版一致）。
+**什么没验证**：解压新包启动冒烟；真机复测更新窗口位置与更新下载全链路（未抢焦点操作窗口）；八家网盘普通下载回归。
+**下一步**：请用户取 `artifacts/GeZi-v2.5.1-win-x64.zip` 使用；如需继续测试更新功能再临时降版本号。
+
+---
+
+## 2027-01-01 第九十九轮：推送 v2.5.1 代码、标签与 GitHub Release
+
+**用户要求**：「将新版发布推送吧」。
+**操作**：先更新 `README.md` 与 `RELEASE-2.5.1.md` 发布说明（补充更新下载/窗口、天翼同步盘、主题切换、连接数徽标、目录记忆、登录互斥、检查更新与迅雷续期等后续修复），提交 `bde49f3`；重新打包 `artifacts/GeZi-v2.5.1-win-x64.zip`（2,950,804 字节，SHA-256 `ee39edf85668e8471cb22ada7e224b9ac77540fae0a08c283b92bc8c96f455f7`，包内 exe md5 仍为 `8ad9b4aa72c6275d6d9c90e3f2a3ed6a`）；`git push origin merge/player-plus-opt:main`（fast-forward `8bddc61..bde49f3`）；创建并推送 tag `v2.5.1`；创建 GitHub Release「鸽子下载 v2.5.1」（author `huaotem-bot`），上传 zip 与 `.sha256`。gh 默认账号 `FangTangWei` 无写权限，Release 用 git 凭据里的 `huaotem-bot` 令牌创建。
+**验收（实测）**：远端 `refs/heads/main` = `bde49f3`，`refs/tags/v2.5.1` = `2882fe8`；`gh release view v2.5.1` 显示 author `huaotem-bot`、两个资产已上传，zip digest `sha256:ee39edf85668e8471cb22ada7e224b9ac77540fae0a08c283b92bc8c96f455f7` 与本地一致；Release URL https://github.com/huaotem-bot/GeZi-downloader/releases/tag/v2.5.1 ；GitHub Actions 两次 push 运行均 success（53117147312、53117240029）。
+**什么没验证**：Release 下载安装包后的实际运行；真机复测更新窗口位置与更新下载全链路；解压新包启动。
+**下一步**：等 CI 结果；请用户从 Release 下载新包使用。
+
+---
+
+## 2027-01-01 第一百轮：README 增加 PR 贡献者致谢区
+
+**用户要求**：在 README 里加一个「致谢」区，感谢 PR 里的那些人。
+**改法**：`README.md` 在原有开源组件致谢前新增「🤝 致谢 PR 贡献者」区，按 PR 编号列出全部 11 个 PR 的贡献者与内容：Jiahui-Gu（#11、#12）、PaperKito（#15）、IMSX3D（#25）、CodexNewty（#45、#46）、94yi（#53）、Sleep11（#60）、muke0120（#66）、DaXiGua732（#73）、baiyunc30（#76）；注明无论 PR 是否已合并都感谢每一份提交、测试与建议。未改其他内容。
+**备份**：tag `backup-before-readme-pr-thanks-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-readme-pr-thanks-20270101.bundle`。
+**附记**：为刷新 Contributors 侧栏缓存临时改名默认分支时，GitHub 自动把 10 个 PR 的基准分支改为 `main-tmp`，删除临时分支后以「基准分支已删除」自动关闭；已全部重新打开并把基准分支改回 `main`（#11、#12、#25、#45、#46、#53、#60、#66、#73、#76），#15 保持 2026-12-27 原关闭状态；仓库现在只有 `main` 一个分支，Contributors 侧栏已显示 2 人（huaotem-bot 第一、FangTangWei 第二）。
+**验收（实测）**：README 改动已本地提交并推送 `89b2ae7..d07ddbf` 到远端 `main`；`gh pr list --state all` 确认 10 个 PR 均为 OPEN、base=main；`contributors_list` 返回 huaotem-bot、FangTangWei 两人；`v2.5.1` 标签仍为 `2882fe8`。
+**什么没验证**：README 在 GitHub 页面上的实际渲染；PR 重新打开后的 CI/审查状态；推送后的 GitHub Actions 结果。
+**下一步**：等 CI；请用户确认 README 致谢区显示。

@@ -1,4 +1,4 @@
-// GeZi —— 多网盘下载器 (Multi-cloud downloader)
+﻿// GeZi —— 多网盘下载器 (Multi-cloud downloader)
 
 using System;
 using System.Collections.Generic;
@@ -11,7 +11,6 @@ using GeZi.Core.Api;
 using GeZi.Core.Models;
 using GeZi.Core.Support;
 using GeZi.DownloadEngine;
-using GeZi.DownloadEngine.Models;
 using GeZi.Providers.Quark;
 using GeZi.Providers.Shared;
 using GeZi.Services;
@@ -42,6 +41,8 @@ namespace GeZi
         private Action<UpdateDownloadState> _updateDownloadListener;
         private DownloadJob _updateDownloadJob;
         private CancellationTokenSource _updateDownloadCts;
+        private string _updateSavedFid;
+        private string _updateSavedName;
 
         /// <summary>当前更新包下载状态（没有就是 null）。</summary>
         public UpdateDownloadState CurrentUpdateDownload
@@ -107,6 +108,7 @@ namespace GeZi
             RunOnUi(() => ShowIslandUpdateProgress(state));
 
             QuarkClient client = null;
+            string savedFid = null;
             try
             {
                 var share = PanUrlParser.Parse(UpdateShareUrl);
@@ -140,15 +142,91 @@ namespace GeZi
                     return;
                 }
 
-                var links = await client.GetShareDownloadAsync(
-                    new List<string> { best.Fid },
-                    new List<string> { best.Token ?? "" },
-                    pwdId, stoken).ConfigureAwait(false);
-                var link = links != null ? links.FirstOrDefault(l => !string.IsNullOrEmpty(l.DownloadUrl)) : null;
-                if (link == null || string.IsNullOrEmpty(link.DownloadUrl))
+                // 2026-12-28：与正常夸克分享下载一致：已登录先转存到 GeZi 中转文件夹，
+                // 用转存副本取直链；只有无法转存（容量不足/转存失败）才改走免转存直链。
+                DownloadLink link = null;
+                bool transferred = false;
+                if (!string.IsNullOrEmpty(cookie))
                 {
-                    FailUpdateDownload(state, "获取安装包直链失败");
-                    return;
+                    // 上次失败/取消保留的同一安装包转存副本，重试时直接复用。
+                    if (!string.IsNullOrEmpty(_updateSavedFid)
+                        && string.Equals(_updateSavedName, best.Name, StringComparison.Ordinal))
+                    {
+                        savedFid = _updateSavedFid;
+                        transferred = true;
+                    }
+                    else
+                    {
+                        string toFid = null;
+                        try
+                        {
+                            toFid = await EnsureUpdateTransitFolderAsync(client).ConfigureAwait(false);
+                        }
+                        catch
+                        {
+                            // 中转文件夹处理失败：改走免转存。
+                        }
+
+                        if (!string.IsNullOrEmpty(toFid))
+                        {
+                            try
+                            {
+                                var newFids = await client.SaveShareAndGetFidsAsync(
+                                    new List<string> { best.Fid },
+                                    new List<string> { best.Token ?? "" },
+                                    toFid, pwdId, stoken).ConfigureAwait(false);
+                                string newFid = newFids != null && newFids.Count > 0 ? newFids[0] : null;
+                                if (!string.IsNullOrEmpty(newFid))
+                                {
+                                    savedFid = newFid;
+                                    _updateSavedFid = newFid;
+                                    _updateSavedName = best.Name;
+                                    transferred = true;
+                                    RunOnUi(() => NoteStoredId(PanKind.Quark, newFid));
+                                }
+                            }
+                            catch (QuarkApiException ex) when (QuarkClient.IsCapacityMessage(ex.Message))
+                            {
+                                // 网盘容量不足：改走免转存。
+                            }
+                            catch
+                            {
+                                // 转存失败：改走免转存。
+                            }
+                        }
+                    }
+                }
+
+                if (transferred)
+                {
+                    // 转存成功：必须用转存副本下载；取链失败保留转存副本，不回退免转存。
+                    try
+                    {
+                        link = await GetUpdateSavedLinkAsync(client, savedFid).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        link = null;
+                    }
+                    if (link == null || string.IsNullOrEmpty(link.DownloadUrl))
+                    {
+                        FailUpdateDownload(state, "获取安装包直链失败");
+                        return;
+                    }
+                }
+                else
+                {
+                    // 只有无法转存（未登录/容量不足/转存失败）才走免转存直链。
+                    var links = await client.GetShareDownloadAsync(
+                        new List<string> { best.Fid },
+                        new List<string> { best.Token ?? "" },
+                        pwdId, stoken).ConfigureAwait(false);
+                    link = links != null ? links.FirstOrDefault(l => l != null && !string.IsNullOrEmpty(l.DownloadUrl)) : null;
+                    if (link == null || string.IsNullOrEmpty(link.DownloadUrl))
+                    {
+                        FailUpdateDownload(state, "获取安装包直链失败");
+                        return;
+                    }
                 }
 
                 string dir = EffectiveOutDir();
@@ -173,6 +251,15 @@ namespace GeZi
                         state.Message = "已下载到：" + dest;
                         NotifyUpdateDownload();
                         RunOnUi(() => ShowIslandUpdateDone(dest));
+                        if (!string.IsNullOrEmpty(savedFid))
+                        {
+                            await CleanupUpdateTransferAsync(savedFid).ConfigureAwait(false);
+                            if (string.Equals(_updateSavedFid, savedFid, StringComparison.Ordinal))
+                            {
+                                _updateSavedFid = null;
+                                _updateSavedName = null;
+                            }
+                        }
                         return;
                     }
                 }
@@ -204,39 +291,99 @@ namespace GeZi
                     Referer = profile.Referer,
                     UserAgent = profile.DownloadUserAgent,
                     Origin = profile.Origin,
-                    UseOpenSsl = profile.UseOpenSsl,
-                    UseH2 = H2Switch.Enabled,
                     Threads = Math.Min(16, Math.Max(1, ThreadsFor(PanKind.Quark))),
                     MaxParallelCount = ThreadsFor(PanKind.Quark),
+                    MaxTotalSpeedBytes = TotalSpeedCapBytes,
                     PanKind = (int)PanKind.Quark,
                     SkipPersist = true,
                     EnableSpeedHeal = false,
                     ExtraHeaders = DownloadExtraHeadersFor(PanKind.Quark),
                     LinkRefresher = async ct2 =>
                     {
+                        if (!string.IsNullOrEmpty(savedFid))
+                        {
+                            try
+                            {
+                                var own = await client.GetDownloadAsync(
+                                    new List<string> { savedFid }, false, ct2).ConfigureAwait(false);
+                                var hit = own != null ? own.FirstOrDefault(l => l != null && !string.IsNullOrEmpty(l.DownloadUrl)) : null;
+                                return hit != null ? hit.DownloadUrl : null;
+                            }
+                            catch (OperationCanceledException)
+                            {
+                                throw;
+                            }
+                            catch
+                            {
+                                // 已转存副本换链失败：不回退免转存，保留转存副本。
+                                return null;
+                            }
+                        }
                         var fresh = await client.GetShareDownloadAsync(
                             new List<string> { fid }, new List<string> { token },
                             pwdId, stoken, ct2).ConfigureAwait(false);
-                        var f = fresh != null ? fresh.FirstOrDefault(l => !string.IsNullOrEmpty(l.DownloadUrl)) : null;
+                        var f = fresh != null ? fresh.FirstOrDefault(l => l != null && !string.IsNullOrEmpty(l.DownloadUrl)) : null;
                         return f != null ? f.DownloadUrl : null;
                     },
                 };
                 _updateDownloadJob = job;
 
                 var scheduler = new DownloadScheduler(1);
+                scheduler.Log = LogFromWorker;
                 var progress = new Progress<JobUpdate>(u => RunOnUi(() => OnUpdateDownloadUpdate(state, u)));
                 await scheduler.RunAllAsync(new[] { job }, progress, CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
+                LogFromWorker("更新包下载失败：" + ex);
                 FailUpdateDownload(state, ErrorText.Describe(ex));
             }
             finally
             {
+                // 下载完成才清理转存副本；失败/取消保留，供重试复用。
                 try { client?.Dispose(); } catch { /* 下载结束释放临时夸克客户端；失败不影响结果。 */ }
                 _updateDownloadJob = null;
                 try { _updateDownloadCts?.Dispose(); } catch { /* 释放取消源失败无影响。 */ }
                 _updateDownloadCts = null;
+            }
+        }
+
+        /// <summary>更新包转存用的中转文件夹（与正常夸克下载同一个 GeZi 目录）。</summary>
+        private static async Task<string> EnsureUpdateTransitFolderAsync(QuarkClient client)
+        {
+            string path = "/" + QuarkConstants.DefaultFolder;
+            string fid = await client.PathFidAsync(path).ConfigureAwait(false);
+            if (string.IsNullOrEmpty(fid))
+                fid = await client.MkdirAsync(path).ConfigureAwait(false);
+            return fid;
+        }
+
+        /// <summary>用转存后的 fid 取直链；刚转存时可能还没落盘，短重试一次。</summary>
+        private static async Task<DownloadLink> GetUpdateSavedLinkAsync(QuarkClient client, string savedFid)
+        {
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                if (attempt > 0) await Task.Delay(500).ConfigureAwait(false);
+                var links = await client.GetDownloadAsync(new List<string> { savedFid }, false).ConfigureAwait(false);
+                var hit = links != null ? links.FirstOrDefault(l => l != null && !string.IsNullOrEmpty(l.DownloadUrl)) : null;
+                if (hit != null) return hit;
+            }
+            return null;
+        }
+
+        /// <summary>更新包下载结束/取消/失败后清理转存副本（遵守自动清理设置与恢复日志）。</summary>
+        private async Task CleanupUpdateTransferAsync(string savedFid)
+        {
+            if (string.IsNullOrEmpty(savedFid)) return;
+            try
+            {
+                var op = Dispatcher.InvokeAsync(new Func<Task>(() =>
+                    CleanupStoredByKindAsync(PanKind.Quark, new[] { savedFid })));
+                await op.Task.Unwrap().ConfigureAwait(false);
+            }
+            catch
+            {
+                // 清理失败不影响更新包结果；恢复日志留给下次启动补删。
             }
         }
 
@@ -258,10 +405,12 @@ namespace GeZi
                 state.Message = "已下载到：" + state.Dest;
                 NotifyUpdateDownload();
                 ShowIslandUpdateDone(state.Dest);
+                CleanupUpdateTransferAfterDone();
             }
-            else if (u.State == JobState.Failed)
+            else if (u.State == JobState.Failed
+                || (u.State == JobState.Paused && !string.IsNullOrEmpty(u.Error)))
             {
-                FailUpdateDownload(state, string.IsNullOrEmpty(u.Error) ? "下载失败" : u.Error);
+                FailUpdateDownload(state, string.IsNullOrEmpty(u.Error) ? "更新包未完成，可重试" : u.Error);
             }
             else if (u.State == JobState.Cancelled)
             {
@@ -272,13 +421,22 @@ namespace GeZi
             }
         }
 
+        private void CleanupUpdateTransferAfterDone()
+        {
+            string fid = _updateSavedFid;
+            if (string.IsNullOrEmpty(fid)) return;
+            _updateSavedFid = null;
+            _updateSavedName = null;
+            _ = CleanupUpdateTransferAsync(fid);
+        }
+
         private void FailUpdateDownload(UpdateDownloadState state, string message)
         {
             if (state == null) return;
             state.Phase = "failed";
-            state.Message = string.IsNullOrEmpty(message) ? "下载失败" : message;
+            state.Message = string.IsNullOrEmpty(message) ? "更新包未完成，可重试" : message;
             NotifyUpdateDownload();
-            RunOnUi(() => ShowIslandNotice("更新包下载失败：" + state.Message));
+            RunOnUi(() => ShowIslandNotice("更新包未完成：" + state.Message));
         }
 
         private void NotifyUpdateDownload()
